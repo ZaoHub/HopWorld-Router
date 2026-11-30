@@ -528,10 +528,8 @@ class Store:
             db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (PUBLIC_SUBSCRIPTION_KEY, json.dumps(settings)))
 
     def rotate(self):
-        token = secrets.token_urlsafe(32)
-        with self.connect() as db:
-            db.execute('UPDATE settings SET value=? WHERE key=?', (token, 'token'))
-        return token
+        from router.subscription_reset import full_reset
+        return full_reset(self)
 
     def local_node_settings(self):
         with self.connect() as db:
@@ -3125,6 +3123,9 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     candidate, sub = rest, ''
                 if not hmac.compare_digest(candidate.encode(), store.token().encode()):
                     return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
+                from router.subscription_reset import publishing_blocked
+                if publishing_blocked(store):
+                    return self.reply(503, 'Subscription reset in progress', 'text/plain; charset=utf-8')
                 if sub == 'ikev2.mobileconfig':
                     try:
                         blob = build_mobileconfig(store.ikev2_settings(), store.ikev2.data_dir)
@@ -3841,6 +3842,11 @@ def serve(data_dir, *, allow_restart=False):
                      args=(store.publisher_traffic, store.publisher_traffic_status, stopped, SAMPLE_SECONDS), daemon=True).start()
 
     def restore_background():
+        from router.subscription_reset import resume_pending
+        try:
+            resume_pending(store)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f'订阅重置恢复未完成: {exc}', flush=True)
         try:
             store.restore_local_node()
         except ValueError as exc:
