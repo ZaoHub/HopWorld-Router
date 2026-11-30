@@ -85,9 +85,16 @@ class SubscriptionTokenRotateTests(unittest.TestCase):
         self.assertNotIn(old, json.dumps(body))
 
         after = self.settings_map()
-        self.assertEqual(set(after), set(before))
+        self.assertTrue(set(before) <= set(after))
+        self.assertEqual(set(after) - set(before), {'subscription_reset_state'})
         changed = {key for key in before if before[key] != after[key]}
-        self.assertEqual(changed, {'token'})
+        # Full reset: token and client credentials rotate; unrelated settings stay untouched.
+        self.assertIn('token', changed)
+        self.assertLessEqual(changed, {'token', 'local_node', 'ikev2', 'independent_core_profiles'})
+        reset = json.loads(after['subscription_reset_state'])
+        self.assertEqual(reset['phase'], 'SUCCEEDED')
+        self.assertEqual(reset['generation'], 1)
+        self.assertNotIn(json.loads(before['local_node'])['uuid'], after['local_node'])
 
         with self.assertRaises(HTTPError) as expired:
             self.download(old)
