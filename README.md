@@ -34,6 +34,19 @@ HopWorld Router 同时做两件事：**把运行本服务的机器网络做成�
 
 启用后，管理页显示本地网络节点的上下行速度和累计流量，覆盖 Xray 管理的各出口模式。上行指客户端发往节点，下行指节点发往客户端；统计包含入站连接的协议开销，不包含订阅中客户端直连的其他节点或 IKEv2。累计值从当前 Xray 进程启动开始，重启后清零；监控数据无法读取时会提示不可用。
 
+「流量监控」的独立发布统计覆盖 Xray、mihomo、原生 Hysteria2、带 Clash API 的 sing-box，以及启用 Linux `nftables` 计数的原生 TUIC。TUIC 按实例的 UDP 监听端口统计，包含 IP、UDP 和 QUIC 开销以及到该端口的探测包。Debian 安装包提供计数助手并推荐安装 `nftables`；源码方式需要能在相同网络命名空间运行计数助手。macOS、缺少 `nftables` 或无计数权限时，TUIC 的计数显示为不可用。
+
+`shadowsocks-rust` 和旧版 sing-box、旧版原生 Hysteria2 暂未纳入。支持计数的 sing-box 同时发布 Hysteria2 和 TUIC 时提供实例总量，当前无法按协议和端口拆分。IKEv2 在专页显示自己的统计，FRP 中转开销和外部节点的直连流量未计入独立发布合计。
+
+从已有的 Debian/Ubuntu 安装使用「按文件增量更新」时，签名运行时会安装计数程序。若原安装没有授予计数权限，更新成功后由服务器管理员执行一次下面的命令。后续采样会自动使用该权限。
+
+```bash
+sudo apt-get install nftables
+rules=/var/lib/hopworld-router-runtime/current/deploy/debian/hopworld-router-tuic-traffic.sudoers
+sudo visudo -cf "$rules" &&
+  sudo install -o root -g root -m 0440 "$rules" /etc/sudoers.d/hopworld-router-tuic-traffic
+```
+
 本地网络节点支持转发 UDP：客户端需要支持并启用 VLESS Reality 的 UDP 转发，服务器需要能够向目标发送和接收 UDP。客户端连接 Reality 入站使用 TCP，不需要为该入站端口额外开放同号 UDP 端口。选择本机网络且没有环境 HTTP 代理时，UDP 通过服务器直接出站；如使用环境 HTTP 代理、本机代理或上游自动换线，UDP 是否可用取决于所选出口，普通 HTTP 代理不支持 UDP。节点的网页测速成功不代表 UDP 已验证。
 
 **出口方式**可在本地节点设置中选择：

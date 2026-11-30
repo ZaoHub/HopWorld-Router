@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from router.server import Store
 
@@ -115,3 +117,46 @@ class TrafficHistoryTests(unittest.TestCase):
         self.assertEqual(totals['today']['total_bytes'], 95)
         self.assertTrue(totals['today']['estimated'])
         self.assertIsNone(totals['up_bps'])
+
+    def test_tuic_uses_directional_port_counters_for_each_publisher(self):
+        store = Store(self.db)
+        profiles = {'tuic-server': {'enabled': True, 'port': 8446},
+                    'tuic-server@alt': {'enabled': True, 'port': 9446}}
+        store._save_independent_profiles(profiles)
+        for identifier, profile in profiles.items():
+            service = store.publisher_runtime(identifier)
+            service.config_path.write_text(json.dumps({'server': f"[::]:{profile['port']}", 'dual_stack': True}))
+
+        counters = {'8446': ('a', 10, 30), '9446': ('b', 0, 0)}
+
+        def read(config_path, action, port, scope, nonce):
+            self.assertEqual((action, scope), ('sample', 'dual'))
+            self.assertEqual(len(nonce), 24)
+            epoch, up, down = counters[port]
+            return json.dumps({'nftables': [
+                {'counter': {'name': f'up_{epoch}', 'bytes': up}},
+                {'counter': {'name': f'down_{epoch}', 'bytes': down}},
+            ]})
+
+        def sample(offset):
+            store.publisher_traffic.sample(store.publisher_traffic_status(), self.now + offset)
+            return store.publisher_traffic.snapshot(self.now + offset)
+
+        with patch('router.independent_core.IndependentCore._alive_locked', return_value=True), \
+                patch('router.tuic_traffic._run', side_effect=read):
+            sample(0)
+            counters.update({'8446': ('a', 40, 80), '9446': ('b', 5, 15)})
+            result = sample(2)
+            self.assertEqual((result['tracked_publishers'], result['active_publishers']), (2, 2))
+            self.assertEqual((result['up_bps'], result['down_bps']), (140, 260))
+            self.assertEqual(result['by_core']['tuic-server']['total_bytes'], 100)
+            self.assertEqual({(row['protocol'], row['port']): row['total_bytes'] for row in result['publishers']},
+                             {('tuic', 8446): 80, ('tuic', 9446): 20})
+            counters['8446'] = ('new', 2, 3)
+            self.assertEqual(sample(4)['today']['total_bytes'], 105)
+
+        with patch('router.independent_core.IndependentCore._alive_locked', return_value=True), \
+                patch('router.tuic_traffic._run', return_value=None):
+            result = sample(6)
+            self.assertEqual(result['state'], 'unavailable')
+            self.assertEqual(result['today']['total_bytes'], 105)

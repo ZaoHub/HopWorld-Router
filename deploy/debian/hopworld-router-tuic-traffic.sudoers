@@ -1,0 +1,3 @@
+Cmnd_Alias HWR_TUIC_TRAFFIC = /usr/lib/hopworld-router/deploy/hopworld-tuic-traffic "", /var/lib/hopworld-router-runtime/current/deploy/hopworld-tuic-traffic ""
+Defaults!HWR_TUIC_TRAFFIC !log_allowed, !pam_session
+hopworld-router ALL=(root) NOPASSWD: HWR_TUIC_TRAFFIC

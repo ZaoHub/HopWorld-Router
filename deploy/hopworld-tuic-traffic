@@ -1,0 +1,47 @@
+#!/bin/sh
+# The sudo entry accepts no arguments. Only this helper's count-only tables are writable.
+set -eu
+export LC_ALL=C
+[ "$#" -eq 0 ]
+IFS=' ' read -r action id port scope epoch extra
+case "$id" in ''|*[!0-9a-f]*) exit 1 ;; esac
+[ "${#id}" -eq 24 ]
+[ -z "$extra" ]
+table="hwr_tuic_$id"
+nft=/usr/sbin/nft
+[ -x "$nft" ] || nft=/sbin/nft
+[ -x "$nft" ]
+
+case "$action" in
+    remove)
+        [ -z "$port$scope$epoch" ]
+        exec "$nft" delete table inet "$table"
+        ;;
+    sample)
+        case "$port" in ''|*[!0-9]*) exit 1 ;; esac
+        [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+        case "$epoch" in ''|*[!0-9a-f]*) exit 1 ;; esac
+        [ "${#epoch}" -eq 24 ]
+        case "$scope" in
+            loopback) inbound='ip daddr 127.0.0.1'; outbound='ip saddr 127.0.0.1' ;;
+            ipv4) inbound='meta nfproto ipv4'; outbound="$inbound" ;;
+            ipv6) inbound='meta nfproto ipv6'; outbound="$inbound" ;;
+            dual) inbound=; outbound= ;;
+            *) exit 1 ;;
+        esac
+        if "$nft" -j list table inet "$table" 2>/dev/null; then
+            exit 0
+        fi
+        "$nft" -f - <<EOF
+create table inet $table
+add counter inet $table up_$epoch
+add counter inet $table down_$epoch
+add chain inet $table input { type filter hook input priority 100; policy accept; }
+add chain inet $table output { type filter hook output priority 100; policy accept; }
+add rule inet $table input $inbound udp dport $port counter name up_$epoch
+add rule inet $table output $outbound udp sport $port counter name down_$epoch
+EOF
+        exec "$nft" -j list table inet "$table"
+        ;;
+    *) exit 1 ;;
+esac

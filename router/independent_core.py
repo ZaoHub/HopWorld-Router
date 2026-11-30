@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+from router import tuic_traffic
 from router.acme import HYSTERIA_CERTIFICATE_NAME
 from router.core_process import CoreProcess
 from router.local_node import (
@@ -252,6 +253,8 @@ class IndependentCore(CoreProcess):
 
     def _stop_locked(self):
         super()._stop_locked()
+        if self.core_id == 'tuic-server':
+            tuic_traffic.remove(self.config_path)
         if self._stats_dir is not None:
             (Path(self._stats_dir.name) / 'stats.sock').unlink(missing_ok=True)
 
@@ -259,6 +262,8 @@ class IndependentCore(CoreProcess):
         with self._lock:
             if not self._alive_locked():
                 return None
+            if self.core_id == 'tuic-server':
+                return tuic_traffic.sample(self.config_path)
             if self.core_id == 'xray-core' and self._stats_dir is not None:
                 counters = _inbound_bytes(_read_core_counters('/debug/vars', socket_path=self._stats_socket()), 'local-node-in')
             elif self.core_id == 'hysteria2' and self._stats_port:

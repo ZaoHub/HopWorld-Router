@@ -21,6 +21,8 @@ INCLUDE_FILES = (
     'deploy/hopworld-sync-management-cert.sh',
     'deploy/hopworld-certbot-renew-hook.sh',
     'deploy/hopworld-install-runtime.sh',
+    'deploy/hopworld-tuic-traffic',
+    'deploy/debian/hopworld-router-tuic-traffic.sudoers',
 )
 
 
@@ -74,7 +76,7 @@ def build(output: Path, *, commit='', private_key: Path | None = None):
             destination = stage / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(source.read_bytes())
-            if source.suffix == '.sh' or relative.endswith('hopworld-router-uninstall'):
+            if source.suffix == '.sh' or relative == 'deploy/hopworld-tuic-traffic' or relative.endswith('hopworld-router-uninstall'):
                 destination.chmod(0o755)
             files.append({'path': relative, 'sha256': _sha256(destination), 'op': 'add'})
         with tarfile.open(archive, 'w:gz') as tar:
