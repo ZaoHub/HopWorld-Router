@@ -1925,7 +1925,7 @@ async function rotatePublicSubscription() {
   try {
     await call('/api/rotate', {});
     await refresh();
-    note('订阅地址已更新');
+    note('订阅已完全重置，请重新导入新的订阅地址');
   } catch (error) {
     note(error.message, {error: true});
   } finally {
@@ -1937,10 +1937,10 @@ function confirmRotatePublicSubscription() {
   if (rotatingPublicSubscription) return;
   const proceed = () => { void rotatePublicSubscription(); };
   if (typeof window.hopworldOpenConfirm === 'function') {
-    window.hopworldOpenConfirm('重置', '重置后旧地址立即失效，是否继续？', '重置', proceed);
+    window.hopworldOpenConfirm('重置订阅', '重置后，当前订阅地址及此前通过该订阅获取的所有本地节点将失效，已建立的连接将被强制断开。请重新导入新的订阅地址后使用。此操作不可撤销，不影响其他订阅、流量额度及有效期。', '确认重置', proceed);
     return;
   }
-  if (!confirm('重置后旧地址立即失效，是否继续？')) return;
+  if (!confirm('重置后，当前订阅地址及此前通过该订阅获取的所有本地节点将失效，已建立的连接将被强制断开。请重新导入新的订阅地址后使用。此操作不可撤销，不影响其他订阅、流量额度及有效期。')) return;
   proceed();
 }
 $('#public-subscription-rotate')?.addEventListener('click', confirmRotatePublicSubscription);
