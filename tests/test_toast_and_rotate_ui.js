@@ -58,12 +58,12 @@ assert(rotateBtn[1].includes(JSON.parse('"' + rotatePath + '"')), 'reset icon mu
 
 assert(app.includes("await call('/api/rotate', {})"), 'reset must POST /api/rotate');
 assert(app.includes('if (rotatingPublicSubscription) return'), 're-entry must be blocked');
-assert(app.includes("window.hopworldOpenConfirm('重置', '重置后旧地址立即失效，是否继续？', '重置', proceed)"),
+assert(app.includes("window.hopworldOpenConfirm('重置订阅', '重置后，当前订阅地址及此前通过该订阅获取的所有本地节点将失效，已建立的连接将被强制断开。请重新导入新的订阅地址后使用。此操作不可撤销，不影响其他订阅、流量额度及有效期。', '确认重置', proceed)"),
   'confirm copy should be the short invalidation prompt');
-assert(app.includes("if (!confirm('重置后旧地址立即失效，是否继续？')) return"),
+assert(app.includes("if (!confirm('重置后，当前订阅地址及此前通过该订阅获取的所有本地节点将失效，已建立的连接将被强制断开。请重新导入新的订阅地址后使用。此操作不可撤销，不影响其他订阅、流量额度及有效期。')) return"),
   'fallback confirm should also cancel without submitting');
 assert(v1.includes('window.hopworldOpenConfirm = openConfirm'), 'V1 confirm dialog should be reused');
-assert(app.includes('await refresh()') && app.includes("note('订阅地址已更新')"),
+assert(app.includes('await refresh()') && app.includes("note('订阅已完全重置，请重新导入新的订阅地址')"),
   'success should refresh URLs then notify');
 assert(app.includes('note(error.message, {error: true})'), 'failure should surface the error');
 assert(!/note\([^)]*token/.test(extract(app, 'async function rotatePublicSubscription', 'function confirmRotatePublicSubscription')),
