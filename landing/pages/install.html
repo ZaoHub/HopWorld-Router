@@ -1,0 +1,106 @@
+<section class="page-lead shell">
+  <h1>安装中心</h1>
+  <p>通过自己的 GitHub 账号运行在线安装，或在服务器终端部署。</p>
+  <div class="actions"><a class="button primary" href="#install">在线安装</a><a class="button secondary" href="#requirements-title">查看部署要求</a><a class="button secondary" href="#command-title">Shell 安装</a></div>
+</section>
+    <section class="shell install-section" id="install" aria-labelledby="install-title">
+      <div class="section-header">
+        <div><h2 id="install-title">GitHub 双安装引擎</h2><p>在浏览器中完成安装，无需下载客户端。登录、授权和运行都在自己的 GitHub 环境中进行。</p></div>
+      </div>
+      <div class="install-grid engine-grid">
+        <article class="card engine-card engine-actions" aria-labelledby="actions-title">
+          <h3 id="actions-title">GitHub Actions</h3>
+          <p>自动化 SSH 安装引擎</p>
+          <ul>
+            <li>单次运行可部署一台或多台服务器</li>
+            <li>按目标查看进度，重新运行失败任务</li>
+            <li>可为已安装的软件包启用定时更新</li>
+          </ul>
+          <div class="actions">
+            <a class="button primary" href="https://github.com/ZaoHub/HopWorld-Router/fork">创建或打开 Fork</a>
+            <a class="button secondary" href="https://github.com/ZaoHub/HopWorld-Router/actions/workflows/online-install.yml" aria-describedby="owner-install-hint">仓库所有者入口</a>
+          </div>
+          <p class="quiet" id="owner-install-hint">使用 ZaoHub 账号时可直接打开工作流，在 Run workflow 中选择 <code>codex/online-install-test</code>。使用其他账号请走 Fork 流程。</p>
+          <details class="engine-steps" open>
+            <summary>运行工作流</summary>
+            <ol>
+              <li>首次使用 Fork 时，先在自己的 Fork 启用 GitHub Actions。</li>
+              <li>每台服务器创建一个 Environment，如 <code>hopworld-vps1</code>，并保存该服务器的 SSH Secrets。</li>
+              <li>打开「HopWorld-Router 在线安装」，选择 <code>check</code> 检查。通过后选择 <code>install</code> 安装，批量目标用逗号分隔。</li>
+            </ol>
+            <form id="fork-form" class="fields" hidden>
+              <label class="full">Fork 的账户名
+                <input id="fork-owner" required maxlength="39" pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,37}[A-Za-z0-9])?" placeholder="例如 github-user" spellcheck="false" autocapitalize="none" autocomplete="off">
+              </label>
+              <div class="actions full">
+                <button class="button secondary" type="submit">打开安装工作流</button>
+                <a class="button secondary" id="fork-settings" hidden>设置 Environments</a>
+              </div>
+            </form>
+            <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#github-actions">配置 Secrets 和定时更新</a>
+          </details>
+        </article>
+
+        <article class="card engine-card engine-codespaces" aria-labelledby="codespaces-title">
+          <h3 id="codespaces-title">GitHub Codespaces</h3>
+          <p>交互式 SSH 安装与测试引擎</p>
+          <ul>
+            <li>在浏览器终端按提示验证 SSH</li>
+            <li>实时查看安装输出和错误信息</li>
+            <li>运行环境检查，也可在终端手动调试</li>
+          </ul>
+          <div class="actions">
+            <a class="button primary" href="https://codespaces.new/ZaoHub/HopWorld-Router?quickstart=1">打开 Codespaces</a>
+          </div>
+          <details class="engine-steps" open>
+            <summary>在终端检查与安装</summary>
+            <p>创建或恢复 Codespace，等待初始化完成。在网页终端先检查服务器。</p>
+            <pre id="check-command">.venv/bin/python landing/github_install.py check</pre>
+            <button type="button" class="button secondary" data-copy="check-command" hidden>复制检查命令</button>
+            <p>检查通过后运行安装。终端将提示输入地址、指纹及凭据。</p>
+            <pre id="install-command">.venv/bin/python landing/github_install.py install</pre>
+            <button type="button" class="button secondary" data-copy="install-command" hidden>复制安装命令</button>
+            <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#github-codespaces">查看终端与诊断说明</a>
+          </details>
+        </article>
+      </div>
+      <p class="engine-note quiet">使用你自己的 GitHub 账号及运行额度。SSH 凭据由自己的 GitHub Secrets 或 Codespaces 终端接收。<a href="https://docs.github.com/en/billing/concepts/product-billing/github-codespaces">查看 Codespaces 额度与费用</a></p>
+    </section>
+
+    <section class="shell command-section" aria-labelledby="requirements-title">
+      <div class="card requirements">
+        <h2 id="requirements-title">服务器安装条件</h2>
+        <dl>
+          <div><dt>系统</dt><dd>推荐 Ubuntu 22.04+ 或 Debian 12+，需要 systemd 和 curl。Ubuntu 18.04、CentOS 7 可使用发布版的旧系统安装入口。</dd></div>
+          <div><dt>架构与资源</dt><dd>按内核发布包核对 x86_64 或 ARM64。内存、磁盘和 CPU 需求取决于实例数、流量及日志保留量，请按实际负载验证。</dd></div>
+          <div><dt>SSH</dt><dd>使用 root 或免交互 sudo 账号。服务器需要能从所选 GitHub 环境访问，并能连接 GitHub 和系统软件源。Actions 入口填写公网 IP。</dd></div>
+          <div><dt>公网与端口</dt><dd>配置实际的 SSH 入站，以及启用的协议、订阅和 ACME 校验端口。NAT 环境需确认端口映射。<a href="../docs/#network">查看网络、证书与端口</a></dd></div>
+          <div><dt>管理后台</dt><dd>安装后从自己的电脑建立 SSH 隧道，访问服务器的 <code>127.0.0.1:8080</code>。<a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#访问管理后台">查看 SSH 隧道命令</a></dd></div>
+        </dl>
+        <details>
+          <summary>获取可信的 SSH 主机指纹</summary>
+          <p>在服务器供应商的控制台或已验证的 SSH 会话中运行下方命令，复制所用主机公钥的 SHA256 指纹。</p>
+          <pre>for key in /etc/ssh/ssh_host_*_key.pub; do
+  ssh-keygen -lf "$key"
+done</pre>
+        </details>
+      </div>
+    </section>
+
+    <section class="shell command-section" aria-labelledby="command-title">
+      <div class="card command-card">
+        <h2 id="command-title">在服务器终端安装</h2>
+        <p>用 root 登录目标服务器后运行。<a href="../commands.html">查看全部安装与管理命令</a></p>
+        <div class="command-box">
+          <pre id="shell-command">( set -o pipefail; curl -fsSL https://raw.githubusercontent.com/ZaoHub/HopWorld-Router/v1.0.6/deploy/install.sh | bash )</pre>
+          <button type="button" class="button secondary" data-copy="shell-command" hidden>复制命令</button>
+        </div>
+      </div>
+    </section>
+    <section class="shell command-section" id="docker" aria-labelledby="docker-title">
+      <div class="card command-card">
+        <h2 id="docker-title">Docker Compose</h2>
+        <p>在 Linux Docker 主机上构建和启动 Router。macOS、Windows 和 NAS 的试用范围见对应平台指南。</p>
+        <a class="button secondary" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/README.md#dockerlinux">查看 Docker 部署步骤</a>
+      </div>
+    </section>

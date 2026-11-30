@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="{{description}}">
+  <meta name="theme-color" content="#091322">
+  <link rel="canonical" href="https://zaohub.github.io/HopWorld-Router/{{route}}">
+  <title>{{title}} · HopWorld-Router</title>
+  <link rel="icon" href="{{root}}logo.png" type="image/png">
+  <link rel="stylesheet" href="{{root}}site.css">
+  <link rel="stylesheet" href="{{root}}github-install.css">
+  <link rel="stylesheet" href="{{root}}portal.css">
+  <script src="{{root}}portal.js" defer></script>
+  {{scripts}}
+</head>
+<body>
+  <a class="skip-link" href="#content">跳到正文</a>
+  <header class="site-header portal-header">
+    <nav class="shell nav portal-nav" aria-label="主导航">
+      <a href="{{root}}" class="brand"><img src="{{root}}logo.png" width="34" height="34" alt="">HopWorld<span>Router</span></a>
+      <div class="nav-links">{{navigation}}</div>
+      <div class="nav-tools">
+        <label class="theme-control" hidden><span class="visually-hidden">显示主题</span><select id="theme-select"><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
+        <a class="button primary install-shortcut" href="{{root}}install/">立即安装</a>
+      </div>
+    </nav>
+  </header>
+  <main id="content">
+{{content}}
+  </main>
+  <footer class="portal-footer">
+    <div class="shell footer-grid">
+      <div><a class="brand" href="{{root}}">HopWorld<span>Router</span></a><p>多协议网络接入与节点管理平台</p></div>
+      <nav aria-label="产品"><h2>产品</h2><a href="{{root}}#features">产品功能</a><a href="{{root}}#architecture">技术架构</a><a href="{{root}}#protocols">协议与内核</a></nav>
+      <nav aria-label="开始使用"><h2>开始使用</h2><a href="{{root}}install/">安装中心</a><a href="{{root}}downloads/">版本下载</a><a href="{{root}}docs/#faq">常见问题</a></nav>
+      <nav aria-label="项目与安全"><h2>项目与安全</h2><a href="https://github.com/ZaoHub/HopWorld-Router">源码与贡献</a><a href="https://github.com/ZaoHub/HopWorld-Router/issues">反馈问题</a><a href="{{root}}docs/#security">安全与隐私</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/LICENSE">MIT 许可证</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

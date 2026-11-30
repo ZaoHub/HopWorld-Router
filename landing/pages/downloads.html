@@ -1,0 +1,26 @@
+<section class="shell page-lead">
+  <h1>版本与下载</h1>
+  <p>按发布渠道查看版本、下载资产和校验文件。部署前请核对目标服务器的系统与架构。</p>
+  <div class="actions"><a class="button primary" href="https://github.com/ZaoHub/HopWorld-Router/releases">打开 GitHub Releases</a><a class="button secondary" href="../install/#requirements-title">查看部署兼容性</a></div>
+</section>
+<section class="shell portal-section release-section" aria-labelledby="release-title">
+  <div class="section-heading"><h2 id="release-title">发布资产</h2><p>Debian 软件包使用 <code>all</code> 架构标记。独立代理内核需要与服务器架构匹配。</p></div>
+  <div class="release-controls actions" id="release-controls" hidden>
+    <label>发布渠道<select id="release-channel"><option value="stable">正式版</option><option value="beta">测试预发布</option><option value="runtime">运行时快照</option><option value="all">全部与历史</option></select></label>
+    <label>版本<select id="release-version"></select></label>
+  </div>
+  <p id="release-status" role="status" class="quiet"></p>
+  <div id="release-results" class="release-results">
+    <article class="card">
+      <h3>v1.0.6</h3>
+      <p>Linux · Ubuntu / Debian 软件包</p>
+      <ul class="assets"><li><a href="https://github.com/ZaoHub/HopWorld-Router/releases/download/v1.0.6/hopworld-router_1.0.6_all.deb">下载 DEB</a></li><li><a href="https://github.com/ZaoHub/HopWorld-Router/releases/download/v1.0.6/hopworld-router_1.0.6_all.deb.sha256">SHA-256 校验文件</a></li></ul>
+      <a href="https://github.com/ZaoHub/HopWorld-Router/releases/tag/v1.0.6">查看更新日志</a>
+    </article>
+  </div>
+  <details class="card release-verify"><summary>如何校验下载的 Debian 软件包</summary><p>把软件包和对应的 <code>.sha256</code> 文件放在同一个目录。以 v1.0.6 为例：</p>
+    <pre id="checksum-command">sha256sum -c hopworld-router_1.0.6_all.deb.sha256</pre>
+    <button class="button secondary" type="button" data-copy="checksum-command" hidden>复制校验命令</button>
+  </details>
+  <p class="section-note">运行时快照用于开发通道更新。更新已有安装前保留备份。<a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/docs/V1版本发布与更新.md">版本、升级与回滚说明</a></p>
+</section>

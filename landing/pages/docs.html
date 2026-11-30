@@ -1,0 +1,42 @@
+<section class="shell page-lead">
+  <h1>技术文档</h1>
+  <p>查找安装、网络配置、更新和故障排查指南。</p>
+  <div class="actions"><a class="button primary" href="../commands.html">可搜索的终端命令</a><a class="button secondary" href="#faq">常见问题</a></div>
+</section>
+
+<section class="shell portal-section" aria-labelledby="guide-title">
+  <div class="section-heading"><h2 id="guide-title">按任务查找</h2></div>
+  <label class="doc-search" id="doc-search-field" hidden>搜索指南<input type="search" id="doc-search" placeholder="例如 SSH、证书、备份、Windows"></label>
+  <p id="docs-empty" role="status" hidden>没有匹配的指南。</p>
+  <div class="feature-grid docs-grid" id="guide-list">
+    <article class="card" id="get-started"><h3>快速开始</h3><p>安装条件、GitHub 双引擎、Shell 与 Docker。</p><a href="../install/">进入安装中心</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md">SSH Secrets 与安装验证</a></article>
+    <article class="card" id="network"><h3>网络、证书与端口</h3><p>公网 IPv4 / IPv6、DDNS、HTTPS、ACME 和防火墙。</p><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/README.md#v1-部署端口与安全组">端口及安全组</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/README.md#公网-ip-会变化">公网地址与更新</a></article>
+    <article class="card"><h3>内核、节点与客户端</h3><p>独立发布组件，上游订阅，HopWorld 客户端接入。</p><a href="../#protocols">查看发布兼容性</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/docs/V1开发与验收.md">开发与验收</a><a href="https://github.com/ZaoHub/HopWorld">客户端项目</a></article>
+    <article class="card" id="operations"><h3>运维管理</h3><p>服务就绪检查、日志、备份、恢复、更新与卸载。</p><a href="../commands.html#manage-commands">安装和管理命令</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/docs/V1版本发布与更新.md">备份、升级与回滚</a></article>
+    <article class="card"><h3>容器与其他平台</h3><p>Linux Docker、Docker Desktop、NAS、macOS、Windows 与 OpenWrt 的试用范围。</p><a href="../install/#docker">Linux Docker 部署</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/docs/运行环境适配路线图.md">系统适配与验证进度</a></article>
+    <article class="card"><h3>开发者与开源</h3><p>源码、验收流程、第三方组件许可和社区反馈。</p><a href="https://github.com/ZaoHub/HopWorld-Router">源码仓库</a><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/LICENSE">项目许可证</a><a href="https://github.com/ZaoHub/HopWorld-Router/issues">报告问题</a></article>
+  </div>
+</section>
+
+<section class="portal-band" id="security" aria-labelledby="security-title">
+  <div class="shell portal-section">
+    <div class="section-heading"><h2 id="security-title">安全与隐私</h2><p>网页负责展示和导航。安装数据在选择的 GitHub 环境和目标服务器之间处理。</p></div>
+    <div class="feature-grid">
+      <article class="card"><h3>凭据在哪里</h3><p>Actions 从用户配置的 Environment Secrets 读取凭据。Codespaces 交互式输入在用户自己的终端完成。使用临时密钥时，完成安装后应清理。</p><a href="https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions">GitHub Secrets 说明</a></article>
+      <article class="card"><h3>连接和安装验证</h3><p>安装核心先核对可信 SSH 主机指纹，检查目标权限和环境。Debian 安装验证软件包 SHA-256、systemd 服务状态和就绪端点。</p><a href="../install/#requirements-title">查看部署要求</a></article>
+      <article class="card"><h3>网页与第三方服务</h3><p>本站由 GitHub Pages 托管。版本和仓库指标从 GitHub API 读取。显示主题保存在浏览器本地，正常访问仍适用 GitHub 的服务条款和隐私声明。</p><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a></article>
+      <article class="card"><h3>网络策略和报告</h3><p>加密 DNS 适用性取决于内核和出口。报告安全问题时，请先从仓库 Security 页面查看报告渠道。</p><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/docs/V1网络安全与验收.md">网络安全验收</a><a href="https://github.com/ZaoHub/HopWorld-Router/security">仓库安全页面</a></article>
+    </div>
+  </div>
+</section>
+
+<section class="shell portal-section faq" id="faq" aria-labelledby="faq-title">
+  <div class="section-heading"><h2 id="faq-title">常见问题</h2></div>
+  <details class="card"><summary>Actions 和 Codespaces 怎么选？</summary><p>批量或重复部署选 Actions。需要在浏览器看实时 SSH 输出、交互安装或调试时选 Codespaces。两者都使用你自己的 GitHub 环境。</p></details>
+  <details class="card"><summary>在线安装需要 GitHub 账号吗？</summary><p>Actions 和 Codespaces 需要登录并具有对应权限及额度。只在服务器终端执行 Shell 安装可直接运行公开的发布脚本。</p></details>
+  <details class="card"><summary>为什么无法创建 Fork？</summary><p>如果用原仓库的 ZaoHub 账号登录，进入安装中心的「仓库所有者入口」，在 Run workflow 选择 <code>codex/online-install-test</code>。其他访客可以使用自己的 Fork 或 Codespaces。</p></details>
+  <details class="card"><summary>家用服务器没有公网 IPv4，可以在线安装吗？</summary><p>关键是 GitHub 运行环境能否连接 SSH。IPv6 能否使用取决于运行环境路由、实际入站和防火墙。仅限局域网访问的服务器可从同一网络经 SSH 或直接用 Shell 安装。</p></details>
+  <details class="card"><summary>SSH 凭据会提交到落地页吗？</summary><p>落地页没有 SSH 凭据表单。Actions 的凭据保存在用户自己的 GitHub Secrets 中，Codespaces 在用户自己的终端中处理凭据。</p></details>
+  <details class="card"><summary>安装完成后 GitHub 环境需要一直运行吗？</summary><p>Router 安装并运行在目标服务器。验证完成后可以停止 Codespace；如果以后需要 Actions 定时更新，应保留对应的仓库配置。</p></details>
+  <details class="card"><summary>怎么访问后台？</summary><p>默认后台监听服务器回环地址。通过 SSH 隧道将本地端口转发到服务器的 <code>127.0.0.1:8080</code>。完整命令和端口说明见安装中心。</p></details>
+</section>

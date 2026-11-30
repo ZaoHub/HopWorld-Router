@@ -1,0 +1,9 @@
+[
+  ["Xray-core", "VLESS Reality", "TCP 8443", "独立发布；可选固定上游和 Xray 探测换线", "https://github.com/XTLS/Xray-core"],
+  ["sing-box", "Hysteria 2 / TUIC", "UDP 8444 / 8445", "独立 QUIC 发布；需要 TLS，固定 SOCKS5 可配置加密 DNS", "https://github.com/SagerNet/sing-box"],
+  ["Mihomo", "Shadowsocks", "TCP / UDP 8388", "独立发布；固定 SOCKS5 上游适用性以配置为准", "https://github.com/MetaCubeX/mihomo"],
+  ["Hysteria", "Hysteria 2", "UDP 8442", "原生 QUIC 服务；需要 TLS", "https://github.com/apernet/hysteria"],
+  ["TUIC Server", "TUIC", "UDP 8446", "原生 QUIC 服务；需要 TLS，当前发布适配器使用直连", "https://github.com/Siglud/tuic"],
+  ["shadowsocks-rust", "Shadowsocks", "TCP / UDP 8389", "原生服务；当前发布适配器使用直连", "https://github.com/shadowsocks/shadowsocks-rust"],
+  ["strongSwan", "IKEv2", "UDP 500 / 4500", "可选系统 VPN；需要 Linux 和相应系统权限", "https://github.com/strongswan/strongswan"]
+]

@@ -1,6 +1,6 @@
 # HopWorld-Router 在线安装
 
-GitHub Pages 提供 Actions 和 Codespaces 两条安装路径。登录和授权在 GitHub 完成。两种方式都核对可信 SSH 主机指纹，再在目标服务器运行同一版本的官方发布脚本。页面使用 `bash landing/pages/build.sh 输出目录` 构建。
+GitHub Pages 提供 Actions 和 Codespaces 两条安装路径。登录和授权在 GitHub 完成。两种方式都核对可信 SSH 主机指纹，再在目标服务器运行同一版本的官方发布脚本。官网包括产品首页、安装中心、版本下载和技术文档。使用 `bash landing/pages/build.sh 输出目录` 生成 GitHub Pages 静态文件。
 
 ## GitHub Actions
 

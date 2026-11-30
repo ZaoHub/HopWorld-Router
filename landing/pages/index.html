@@ -1,139 +1,90 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="description" content="用自己的 GitHub Actions 或 Codespaces 将 HopWorld-Router 安装到 Linux 服务器。">
-  <title>在线安装 HopWorld-Router</title>
-  <link rel="icon" href="logo.png" type="image/png">
-  <link rel="stylesheet" href="site.css">
-  <link rel="stylesheet" href="github-install.css">
-  <script src="github-install.js" defer></script>
-</head>
-<body>
-  <header class="site-header">
-    <nav class="shell nav" aria-label="主导航">
-      <a href="./" class="brand"><img src="logo.png" width="34" height="34" alt="">HopWorld<span>Router</span></a>
-      <div class="nav-links">
-        <a href="#install">在线安装</a>
-        <a href="commands.html">命令大全</a>
-        <a class="nav-source" href="https://github.com/ZaoHub/HopWorld-Router">GitHub</a>
-      </div>
-    </nav>
-  </header>
-  <main>
-    <section class="hero">
-      <div class="shell hero-inner">
-        <div>
-          <h1>在线安装<br>HopWorld Router</h1>
-          <p class="hero-copy">使用自己的 GitHub 账号，在 Linux 服务器上部署 HopWorld Router。单台试装可用 Codespaces，多台部署可用 Actions。</p>
-          <a class="button primary" href="#install">选择安装引擎</a>
-          <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/releases/tag/v1.0.6">查看 v1.0.6</a>
-        </div>
-        <div class="terminal" aria-label="安装流程">
-          <div class="terminal-top"><i></i><i></i><i></i><span>安装流程</span></div>
-          <div class="terminal-body">
-            <div class="terminal-step"><div><b>登录 GitHub</b><small>打开 Actions 工作流或 Codespace</small></div></div>
-            <div class="terminal-step"><div><b>核对服务器身份</b><small>验证 SSH 主机指纹与管理员权限</small></div></div>
-            <div class="terminal-step"><div><b>安装并验证后台</b><small>运行 GitHub Release 安装脚本，检查服务就绪</small></div></div>
-          </div>
-        </div>
-      </div>
-    </section>
+<section class="portal-hero">
+  <div class="shell portal-hero-grid">
+    <div>
+      <h1>HopWorld-Router</h1>
+      <p class="hero-subtitle">多协议网络接入<br>与节点管理平台</p>
+      <p class="hero-copy">在自己的服务器上集中管理代理内核、发布节点与 HTTPS 订阅。选择网络出口，观察流量和节点连通性。</p>
+      <div class="actions"><a class="button primary" href="install/">立即安装</a><a class="button secondary" href="docs/">查看技术文档</a></div>
+    </div>
+    <div class="hero-map" aria-label="服务关系示意">
+      <div class="map-end"><span>客户端</span><strong>HopWorld</strong></div>
+      <div class="map-line"><span>订阅与节点连接</span></div>
+      <div class="map-core"><img src="logo.png" alt="" width="44" height="44"><div><strong>HopWorld-Router</strong><span>节点 · 内核 · 订阅</span></div></div>
+      <div class="map-line"><span>根据节点配置转发</span></div>
+      <div class="map-end"><span>流量出口</span><strong>服务器网络 / 指定上游</strong></div>
+    </div>
+  </div>
+  <div class="shell project-bar" id="project-metrics">
+    <a href="downloads/" id="latest-version">正式版本</a>
+    <a href="https://github.com/ZaoHub/HopWorld-Router/stargazers" id="repo-stars">GitHub Stars</a>
+    <a href="https://github.com/ZaoHub/HopWorld-Router/forks" id="repo-forks">GitHub Forks</a>
+    <a href="https://github.com/ZaoHub/HopWorld-Router/releases">更新记录</a>
+  </div>
+</section>
 
-    <section class="shell install-section" id="install" aria-labelledby="install-title">
-      <div class="section-header">
-        <div><h2 id="install-title">双安装引擎</h2><p>在浏览器中完成安装，无需下载客户端。登录、授权和运行都在自己的 GitHub 环境中进行。</p></div>
-      </div>
-      <div class="install-grid engine-grid">
-        <article class="card engine-card engine-actions" aria-labelledby="actions-title">
-          <h3 id="actions-title">GitHub Actions</h3>
-          <p>自动化 SSH 安装引擎</p>
-          <ul>
-            <li>单次运行可部署一台或多台服务器</li>
-            <li>按目标查看进度，重新运行失败任务</li>
-            <li>可为已安装的软件包启用定时更新</li>
-          </ul>
-          <div class="actions">
-            <a class="button primary" href="https://github.com/ZaoHub/HopWorld-Router/fork">创建或打开 Fork</a>
-            <a class="button secondary" href="https://github.com/ZaoHub/HopWorld-Router/actions/workflows/online-install.yml" aria-describedby="owner-install-hint">仓库所有者入口</a>
-          </div>
-          <p class="quiet" id="owner-install-hint">使用 ZaoHub 账号时可直接打开工作流，在 Run workflow 中选择 <code>codex/online-install-test</code>。使用其他账号请走 Fork 流程。</p>
-          <details class="engine-steps" open>
-            <summary>运行工作流</summary>
-            <ol>
-              <li>首次使用 Fork 时，先在自己的 Fork 启用 GitHub Actions。</li>
-              <li>每台服务器创建一个 Environment，如 <code>hopworld-vps1</code>，并保存该服务器的 SSH Secrets。</li>
-              <li>打开「HopWorld-Router 在线安装」，选择 <code>check</code> 检查。通过后选择 <code>install</code> 安装，批量目标用逗号分隔。</li>
-            </ol>
-            <form id="fork-form" class="fields" hidden>
-              <label class="full">Fork 的账户名
-                <input id="fork-owner" required maxlength="39" pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,37}[A-Za-z0-9])?" placeholder="例如 github-user" spellcheck="false" autocapitalize="none" autocomplete="off">
-              </label>
-              <div class="actions full">
-                <button class="button secondary" type="submit">打开安装工作流</button>
-                <a class="button secondary" id="fork-settings" hidden>设置 Environments</a>
-              </div>
-            </form>
-            <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#github-actions">配置 Secrets 和定时更新</a>
-          </details>
-        </article>
+<section class="shell portal-section" id="features" aria-labelledby="features-title">
+  <div class="section-heading"><h2 id="features-title">核心功能</h2><p>从导入节点到发布订阅，在同一个管理后台完成。</p></div>
+  <div class="feature-grid">
+    <article class="card feature-wide"><h3>节点发布与订阅管理</h3><p>集中导入上游订阅与手动节点，选取、去重后生成新的订阅。用六种发布内核运行本地节点并生成可分享的连接。</p><a href="#protocols">查看发布协议及内核</a></article>
+    <article class="card"><h3>独立运行内核</h3><p>按协议建立独立实例，分别查看进程状态和监听端口。</p><a href="#protocols">查看组件</a></article>
+    <article class="card"><h3>出口选择与换线</h3><p>为本地节点选择服务器出口或所支持的上游。Xray 自动换线可以根据探测结果选择新连接的出口。</p><a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/README.md#本地网络节点vless-reality">查看出口模式</a></article>
+    <article class="card"><h3>状态与网络诊断</h3><p>查看内核状态、可用流量计数和节点请求延迟。测试结果以选定目标和内核能力为准。</p><a href="docs/#operations">查看排障文档</a></article>
+    <article class="card"><h3>公网接入与证书</h3><p>发布带访问密钥的 HTTPS 订阅，管理域名、DDNS 和证书。内网或 NAT 主机需配置实际可达的入口。</p><a href="docs/#network">查看网络配置</a></article>
+    <article class="card"><h3>加密 DNS 与隔离出口</h3><p>独立 sing-box 可使用受支持的固定出口和 DoH / DoT 策略。Linux 严格 LAN 网关仍按实验环境验收。</p><a href="docs/#security">查看适用范围</a></article>
+  </div>
+</section>
 
-        <article class="card engine-card engine-codespaces" aria-labelledby="codespaces-title">
-          <h3 id="codespaces-title">GitHub Codespaces</h3>
-          <p>交互式 SSH 安装与测试引擎</p>
-          <ul>
-            <li>在浏览器终端按提示验证 SSH</li>
-            <li>实时查看安装输出和错误信息</li>
-            <li>运行环境检查，也可在终端手动调试</li>
-          </ul>
-          <div class="actions">
-            <a class="button primary" href="https://codespaces.new/ZaoHub/HopWorld-Router?quickstart=1">打开 Codespaces</a>
-          </div>
-          <details class="engine-steps" open>
-            <summary>在终端检查与安装</summary>
-            <p>创建或恢复 Codespace，等待初始化完成。在网页终端先检查服务器。</p>
-            <pre id="check-command">.venv/bin/python landing/github_install.py check</pre>
-            <button type="button" class="button secondary" data-copy="check-command" hidden>复制检查命令</button>
-            <p>检查通过后运行安装。终端将提示输入地址、指纹及凭据。</p>
-            <pre id="install-command">.venv/bin/python landing/github_install.py install</pre>
-            <button type="button" class="button secondary" data-copy="install-command" hidden>复制安装命令</button>
-            <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#github-codespaces">查看终端与诊断说明</a>
-          </details>
-        </article>
+<section class="portal-band" id="showcase" aria-labelledby="showcase-title">
+  <div class="shell portal-section">
+    <div class="section-heading"><h2 id="showcase-title">管理后台</h2><p>安装后通过浏览器检查服务、配置内核和管理节点。</p></div>
+    <div class="gallery" id="console-gallery">
+      <div class="actions gallery-controls" aria-label="切换后台截图" hidden>
+        <button class="button secondary" type="button" data-view="console-overview" aria-pressed="true">工作台</button>
+        <button class="button secondary" type="button" data-view="console-cores" aria-pressed="false">内核管理</button>
+        <button class="button secondary" type="button" data-view="console-nodes" aria-pressed="false">节点管理</button>
       </div>
-      <p class="engine-note quiet">使用你自己的 GitHub 账号及运行额度。SSH 凭据由自己的 GitHub Secrets 或 Codespaces 终端接收。<a href="https://docs.github.com/en/billing/concepts/product-billing/github-codespaces">查看 Codespaces 额度与费用</a></p>
-    </section>
+      <figure id="console-overview">
+        <a href="screenshots/overview.webp" target="_blank" rel="noopener" aria-label="在新窗口查看工作台原图"><img src="screenshots/overview.webp" alt="工作台显示管理服务、六个内核、流量、证书与公网接入状态" loading="lazy" width="1265" height="712"></a>
+        <figcaption>工作台 · 查看运行概览、可用流量统计和公网入口。截图来自本地测试实例。</figcaption>
+      </figure>
+      <figure id="console-cores">
+        <a href="screenshots/cores.webp" target="_blank" rel="noopener" aria-label="在新窗口查看内核管理原图"><img src="screenshots/cores.webp" alt="内核管理页面列出 Xray、sing-box、Mihomo 和独立发布内核" loading="lazy" width="1265" height="810"></a>
+        <figcaption>内核管理 · 查看适配组件，管理独立实例和监听端口。</figcaption>
+      </figure>
+      <figure id="console-nodes">
+        <a href="screenshots/nodes.webp" target="_blank" rel="noopener" aria-label="在新窗口查看节点管理原图"><img src="screenshots/nodes.webp" alt="节点管理页面提供导入、筛选与测试操作" loading="lazy" width="1265" height="810"></a>
+        <figcaption>节点管理 · 导入、整理和测试节点。</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
 
-    <section class="shell command-section" aria-labelledby="requirements-title">
-      <div class="card requirements">
-        <h2 id="requirements-title">服务器安装条件</h2>
-        <dl>
-          <div><dt>系统</dt><dd>推荐 Ubuntu 22.04+ 或 Debian 12+，需要 systemd 和 curl。Ubuntu 18.04、CentOS 7 可使用发布版的旧系统安装入口。</dd></div>
-          <div><dt>SSH</dt><dd>使用 root 或免交互 sudo 账号。服务器需要能从所选 GitHub 环境访问，并能连接 GitHub 和系统软件源。Actions 入口填写公网 IP。</dd></div>
-          <div><dt>管理后台</dt><dd>安装后从自己的电脑建立 SSH 隧道，访问服务器的 <code>127.0.0.1:8080</code>。</dd></div>
-        </dl>
-        <details>
-          <summary>获取可信的 SSH 主机指纹</summary>
-          <p>在服务器供应商的控制台或已验证的 SSH 会话中运行下方命令，复制所用主机公钥的 SHA256 指纹。</p>
-          <pre>for key in /etc/ssh/ssh_host_*_key.pub; do
-  ssh-keygen -lf "$key"
-done</pre>
-        </details>
-      </div>
-    </section>
+<section class="shell portal-section" id="protocols" aria-labelledby="protocols-title">
+  <div class="section-heading"><h2 id="protocols-title">协议与内核</h2><p>下表列出 Router 发布节点时的组件和默认端口。订阅导入与节点测试另有各自的兼容范围。</p></div>
+  <div class="table-wrap"><table><thead><tr><th scope="col">组件</th><th scope="col">发布能力</th><th scope="col">默认端口</th><th scope="col">运行条件</th></tr></thead><tbody>{{kernels}}</tbody></table></div>
+  <p class="section-note">透明网关等实验功能的适用环境与验收进度见功能清单。<a href="https://github.com/ZaoHub/HopWorld-Router/blob/main/docs/功能实现清单.md">查看功能实现清单</a></p>
+</section>
 
-    <section class="shell command-section" aria-labelledby="command-title">
-      <div class="card command-card">
-        <h2 id="command-title">在服务器终端安装</h2>
-        <p>用 root 登录目标服务器后运行。<a href="commands.html">查看全部安装与管理命令</a></p>
-        <div class="command-box">
-          <pre id="shell-command">( set -o pipefail; curl -fsSL https://raw.githubusercontent.com/ZaoHub/HopWorld-Router/v1.0.6/deploy/install.sh | bash )</pre>
-          <button type="button" class="button secondary" data-copy="shell-command" hidden>复制命令</button>
-        </div>
-      </div>
-    </section>
-  </main>
-  <footer class="shell footer"><span>HopWorld Router</span><a href="https://github.com/ZaoHub/HopWorld-Router">源码与文档</a></footer>
-</body>
-</html>
+<section class="portal-band" id="architecture" aria-labelledby="architecture-title">
+  <div class="shell portal-section">
+    <div class="section-heading"><h2 id="architecture-title">客户端与服务器如何协作</h2><p>管理、订阅和业务流量分别走各自的入口。</p></div>
+    <div class="architecture-grid">
+      <article class="card"><h3>HopWorld 客户端</h3><p>导入 HTTPS 订阅，使用客户端支持的节点协议建立连接。</p><a href="https://github.com/ZaoHub/HopWorld">查看 HopWorld 客户端</a></article>
+      <article class="card"><h3>HopWorld-Router 服务端</h3><p>统一维护节点与订阅。订阅中的外部节点由客户端直连，Router 发布的节点由对应内核接入并按配置出站。</p><a href="docs/#network">查看端口与网络拓扑</a></article>
+    </div>
+  </div>
+</section>
+
+<section class="shell portal-section" id="scenarios" aria-labelledby="scenarios-title">
+  <div class="section-heading"><h2 id="scenarios-title">适用场景</h2></div>
+  <div class="feature-grid">
+    <article class="card"><h3>在 VPS 上自建节点</h3><p>在可公网访问的 Linux 主机部署内核，按需开放节点和 HTTPS 订阅端口。</p></article>
+    <article class="card"><h3>从外网接入家庭服务器</h3><p>用实际可达的地址和端口设置入口。公网地址变化时，可配置 DDNS 或让订阅跟随新地址。</p></article>
+    <article class="card"><h3>集中维护订阅与网络测试</h3><p>把多来源节点汇总到一个订阅，通过选定的测试目标比较节点连接情况。</p></article>
+  </div>
+</section>
+
+<section class="shell portal-section quickstart" id="install">
+  <div><h2>在你的服务器上部署</h2><p>先确认系统、网络和管理权限，再选择 Actions、Codespaces、Shell 或 Docker。</p></div>
+  <a class="button primary" href="install/">前往安装中心</a>
+</section>
