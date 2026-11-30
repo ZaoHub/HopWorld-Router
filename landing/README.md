@@ -4,6 +4,8 @@ GitHub Pages 提供 Actions 和 Codespaces 两条安装路径。登录和授权�
 
 ## GitHub Actions
 
+**仓库所有者（ZaoHub）**可以直接在 [原仓库 Environments](https://github.com/ZaoHub/HopWorld-Router/settings/environments) 配置目标的 SSH Secrets。打开[在线安装工作流](https://github.com/ZaoHub/HopWorld-Router/actions/workflows/online-install.yml)，在 **Run workflow** 中选择 `codex/online-install-test`，先运行 `check`，再运行 `install`。该分支供手动测试。使用其他账号请按下方 Fork 流程配置。
+
 1. 将仓库 Fork 到自己的 GitHub 账号，打开 Fork 的 **Actions**，按提示启用工作流。有旧 Fork 时，先同步默认分支。
 2. 打开 Fork 的 **Settings → Environments**。每台服务器新建一个环境，格式为 `hopworld-目标名`，如 `hopworld-vps1`、`hopworld-vps2`。为每个环境分别设置分支保护与以下 **Environment secrets**。
 

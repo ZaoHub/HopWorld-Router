@@ -33,7 +33,7 @@
         <div class="terminal" aria-label="安装流程">
           <div class="terminal-top"><i></i><i></i><i></i><span>安装流程</span></div>
           <div class="terminal-body">
-            <div class="terminal-step"><div><b>登录 GitHub</b><small>打开自己的 Fork 或 Codespace</small></div></div>
+            <div class="terminal-step"><div><b>登录 GitHub</b><small>打开 Actions 工作流或 Codespace</small></div></div>
             <div class="terminal-step"><div><b>核对服务器身份</b><small>验证 SSH 主机指纹与管理员权限</small></div></div>
             <div class="terminal-step"><div><b>安装并验证后台</b><small>运行 GitHub Release 安装脚本，检查服务就绪</small></div></div>
           </div>
@@ -56,11 +56,13 @@
           </ul>
           <div class="actions">
             <a class="button primary" href="https://github.com/ZaoHub/HopWorld-Router/fork">创建或打开 Fork</a>
+            <a class="button secondary" href="https://github.com/ZaoHub/HopWorld-Router/actions/workflows/online-install.yml" aria-describedby="owner-install-hint">仓库所有者入口</a>
           </div>
+          <p class="quiet" id="owner-install-hint">使用 ZaoHub 账号时可直接打开工作流，在 Run workflow 中选择 <code>codex/online-install-test</code>。使用其他账号请走 Fork 流程。</p>
           <details class="engine-steps" open>
             <summary>运行工作流</summary>
             <ol>
-              <li>在自己的 Fork 启用 GitHub Actions。</li>
+              <li>首次使用 Fork 时，先在自己的 Fork 启用 GitHub Actions。</li>
               <li>每台服务器创建一个 Environment，如 <code>hopworld-vps1</code>，并保存该服务器的 SSH Secrets。</li>
               <li>打开「HopWorld-Router 在线安装」，选择 <code>check</code> 检查。通过后选择 <code>install</code> 安装，批量目标用逗号分隔。</li>
             </ol>
