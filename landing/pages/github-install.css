@@ -1,0 +1,20 @@
+.engine-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+.engine-card { border-top: 4px solid var(--engine); }
+.engine-actions { --engine: #176542; }
+.engine-codespaces { --engine: var(--primary); }
+.engine-card h3 { font-size: clamp(1.3rem, 3vw, 1.65rem); color: var(--engine); }
+.engine-card > p { color: var(--muted); margin-block: 6px 17px; }
+.engine-card ul, .engine-card ol { padding-inline-start: 1.35em; line-height: 1.65; }
+.engine-card li + li { margin-top: 4px; }
+.engine-steps { margin-top: 20px; border-top: 1px solid var(--border); }
+.engine-steps summary { min-height: 44px; cursor: pointer; font-weight: 700; padding-block: 11px; }
+.engine-steps p { color: var(--muted); margin-bottom: 7px; }
+.engine-steps pre { margin-block: 6px 8px; }
+.engine-steps button[data-copy] { margin-bottom: 13px; }
+.engine-steps > .plain-link { min-height: 44px; display: flex; align-items: center; width: fit-content; }
+.engine-steps .actions { margin-block: 0; }
+.engine-note { margin: 16px 0 0; line-height: 1.6; }
+#requirements-title { margin-bottom: 8px; }
+@media (max-width: 740px) {
+  .engine-grid { grid-template-columns: minmax(0, 1fr); }
+}

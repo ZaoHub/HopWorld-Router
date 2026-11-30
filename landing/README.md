@@ -1,12 +1,47 @@
 # HopWorld-Router 在线安装
 
-## GitHub Pages 网页安装
+GitHub Pages 提供 Actions 和 Codespaces 两条安装路径。登录和授权在 GitHub 完成。两种方式都核对可信 SSH 主机指纹，再在目标服务器运行同一版本的官方发布脚本。页面使用 `bash landing/pages/build.sh 输出目录` 构建。
 
-服务运行需要 Python 3.10+。使用 `deploy/hopworld-page-installer.service` 时，将 `installer.py` 和 `requirements.txt` 放在 `/opt/hopworld-page-installer`，在该目录创建 `.venv` 并安装依赖。为服务创建 `hopworld-installer` 系统账号。
+## GitHub Actions
 
-创建权限为 `0600` 的 `/etc/hopworld-page-installer.env`，写入 `INSTALL_OPERATOR_TOKEN=<令牌>`。通过 `openssl rand -hex 32` 生成令牌，并通过受信渠道分发。启动安装服务，在对应域名的 Nginx HTTPS `server` 块包含 `deploy/nginx-location.conf`。
+1. 将仓库 Fork 到自己的 GitHub 账号，打开 Fork 的 **Actions**，按提示启用工作流。有旧 Fork 时，先同步默认分支。
+2. 打开 Fork 的 **Settings → Environments**。每台服务器新建一个环境，格式为 `hopworld-目标名`，如 `hopworld-vps1`、`hopworld-vps2`。为每个环境分别设置分支保护与以下 **Environment secrets**。
 
-在 `dist/install-config.json` 的 `apiOrigin` 中设置网关的 HTTPS 根地址。将修改合并到 `main` 后，GitHub Pages 会发布配置。更换令牌时，更新服务环境中的 `INSTALL_OPERATOR_TOKEN` 并重启安装服务。网页显示 SSH 表单，资料齐全时点击安装即可查看进度。缺少访问令牌或主机指纹时，表单会显示相应的补填项。访问令牌仅留在当前打开的页面中，成功安装后的主机指纹按 IP 和端口保存在浏览器中。安装网关只连接公网单播 IP，先匹配指纹，再进行 SSH 身份验证。网页支持密码或 OpenSSH、PEM 私钥。私钥支持 RSA、ECDSA 和 Ed25519，可输入私钥口令。网页和后端均不保存 SSH 凭据。网页上可以查看输出和安装退出状态。
+| Secret | 值 |
+| --- | --- |
+| `HOPWORLD_SSH_HOST` | 目标服务器公网单播 IP |
+| `HOPWORLD_SSH_FINGERPRINT` | 从可信控制台获得的 `SHA256:…` SSH 主机指纹 |
+| `HOPWORLD_SSH_PORT` | SSH 端口，省略时使用 22 |
+| `HOPWORLD_SSH_USER` | root 或免交互 sudo 的 SSH 账号，省略时使用 root |
+| `HOPWORLD_SSH_PASSWORD` | SSH 密码，与私钥二选一 |
+| `HOPWORLD_SSH_PRIVATE_KEY` | 完整 OpenSSH 或 PEM 私钥，与密码二选一 |
+| `HOPWORLD_SSH_KEY_PASSPHRASE` | 加密私钥的口令 |
+
+3. 在 **Actions → HopWorld-Router 在线安装 → Run workflow** 选默认分支。填写环境名去掉 `hopworld-` 的部分（如 `vps1,vps2`，最多 10 个）。先用 `check` 验证 SSH、权限、基本环境和发布脚本下载，再用 `install` 安装指定版本；`update` 用于更新已安装的 Debian 软件包。工作流按目标显示进度及结果。修正连接或服务器问题后可用 **Re-run failed jobs**。
+4. 定时更新由 Fork 的仓库变量启用。打开 **Settings → Secrets and variables → Actions → Variables**，设置 `HOPWORLD_AUTO_UPDATE_TARGETS` 为已安装的目标清单，设置 `HOPWORLD_AUTO_UPDATE_VERSION` 为允许部署的版本（`v1.0.6` 或 `v1.0.5`）。工作流按星期一 19:23 UTC（北京时间星期二 03:23）的计划检查并应用设定版本，跳过已就绪的同版本或更高版本。删除任一变量即可关闭定时执行。GitHub 可能延迟排队，Fork 的定时工作流也需要在 Actions 中启用。
+
+工作流日志会显示连接状态、进度和错误类别。完整安装输出保存在目标的 `/var/log/hopworld-router-online-install.log`，使用 `sudo tail -n 100 /var/log/hopworld-router-online-install.log` 查看。一次只允许一项在线安装修改同一台服务器。不再使用部署工作流时，删除相应环境中的 SSH Secrets。
+
+## GitHub Codespaces
+
+用自己的 GitHub 账号[创建或恢复 Codespace](https://codespaces.new/ZaoHub/HopWorld-Router?quickstart=1)。等待依赖初始化完成，在网页终端运行：
+
+```bash
+.venv/bin/python landing/github_install.py check
+.venv/bin/python landing/github_install.py install
+```
+
+终端会询问服务器地址、端口、账号、可信主机指纹和验证方式。密码与私钥口令输入时不回显。私钥方式接受工作区外的私钥文件路径，使用 `agent` 时需要提前加载 Codespace 内的 SSH Agent。可加 `--version v1.0.5` 选择另一个受支持的发布版本。安装输出实时显示，排查可以在自己的终端运行 `ssh`、`systemctl status hopworld-router.service` 或 `journalctl -u hopworld-router.service`。验证完成后，在 [GitHub Codespaces](https://github.com/codespaces) 停止环境。用完的临时 Codespace 可以删除，释放存储。
+
+如依赖初始化失败，在仓库根目录运行 `python3 -m venv .venv && .venv/bin/python -m pip install -r landing/requirements.txt`。
+
+## 访问管理后台
+
+在自己的电脑运行以下命令，替换地址、端口与账号并保持 SSH 隧道打开。随后在同一台电脑访问 [http://127.0.0.1:18080/](http://127.0.0.1:18080/)。
+
+```bash
+ssh -N -p 22 -L 18080:127.0.0.1:8080 root@SERVER
+```
 
 ## 本机独立安装器
 
@@ -16,7 +51,7 @@
 bash start.sh
 ```
 
-打开 http://127.0.0.1:18731/。输入服务器地址、SSH 端口、账号和从可信途径获得的 SHA256 主机指纹。SSH 密码只由本机进程用于登录。使用 SSH Agent 时，先把密钥加载到当前终端连接的 Agent。使用非 root 账号时，服务器需要允许该账号以 `sudo -n` 执行安装。目标服务器会运行 V1.0.2 官方 GitHub 安装脚本。
+打开 http://127.0.0.1:18731/。输入服务器地址、SSH 端口、账号和从可信途径获得的 SHA256 主机指纹。SSH 密码只由本机进程用于登录。使用 SSH Agent 时，先把密钥加载到当前终端连接的 Agent。使用非 root 账号时，服务器需要允许该账号以 `sudo -n` 执行安装。下载包运行其中固定的发布版本，版本号可在解压后的安装页面查看。
 
 安装完成后按页面给出的 SSH 隧道命令访问后台。已有部署建议先按项目文档备份。按 Ctrl+C 关闭本机安装器。
 

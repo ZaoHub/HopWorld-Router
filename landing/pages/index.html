@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="用自己的 GitHub Actions 或 Codespaces 将 HopWorld-Router 安装到 Linux 服务器。">
+  <title>在线安装 HopWorld-Router</title>
+  <link rel="icon" href="logo.png" type="image/png">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="github-install.css">
+  <script src="github-install.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="shell nav" aria-label="主导航">
+      <a href="./" class="brand"><img src="logo.png" width="34" height="34" alt="">HopWorld<span>Router</span></a>
+      <div class="nav-links">
+        <a href="#install">在线安装</a>
+        <a href="commands.html">命令大全</a>
+        <a class="nav-source" href="https://github.com/ZaoHub/HopWorld-Router">GitHub</a>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="shell hero-inner">
+        <div>
+          <h1>在线安装<br>HopWorld Router</h1>
+          <p class="hero-copy">使用自己的 GitHub 账号，在 Linux 服务器上部署 HopWorld Router。单台试装可用 Codespaces，多台部署可用 Actions。</p>
+          <a class="button primary" href="#install">选择安装引擎</a>
+          <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/releases/tag/v1.0.6">查看 v1.0.6</a>
+        </div>
+        <div class="terminal" aria-label="安装流程">
+          <div class="terminal-top"><i></i><i></i><i></i><span>安装流程</span></div>
+          <div class="terminal-body">
+            <div class="terminal-step"><div><b>登录 GitHub</b><small>打开自己的 Fork 或 Codespace</small></div></div>
+            <div class="terminal-step"><div><b>核对服务器身份</b><small>验证 SSH 主机指纹与管理员权限</small></div></div>
+            <div class="terminal-step"><div><b>安装并验证后台</b><small>运行 GitHub Release 安装脚本，检查服务就绪</small></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell install-section" id="install" aria-labelledby="install-title">
+      <div class="section-header">
+        <div><h2 id="install-title">双安装引擎</h2><p>在浏览器中完成安装，无需下载客户端。登录、授权和运行都在自己的 GitHub 环境中进行。</p></div>
+      </div>
+      <div class="install-grid engine-grid">
+        <article class="card engine-card engine-actions" aria-labelledby="actions-title">
+          <h3 id="actions-title">GitHub Actions</h3>
+          <p>自动化 SSH 安装引擎</p>
+          <ul>
+            <li>单次运行可部署一台或多台服务器</li>
+            <li>按目标查看进度，重新运行失败任务</li>
+            <li>可为已安装的软件包启用定时更新</li>
+          </ul>
+          <div class="actions">
+            <a class="button primary" href="https://github.com/ZaoHub/HopWorld-Router/fork">创建或打开 Fork</a>
+          </div>
+          <details class="engine-steps" open>
+            <summary>运行工作流</summary>
+            <ol>
+              <li>在自己的 Fork 启用 GitHub Actions。</li>
+              <li>每台服务器创建一个 Environment，如 <code>hopworld-vps1</code>，并保存该服务器的 SSH Secrets。</li>
+              <li>打开「HopWorld-Router 在线安装」，选择 <code>check</code> 检查。通过后选择 <code>install</code> 安装，批量目标用逗号分隔。</li>
+            </ol>
+            <form id="fork-form" class="fields" hidden>
+              <label class="full">Fork 的账户名
+                <input id="fork-owner" required maxlength="39" pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,37}[A-Za-z0-9])?" placeholder="例如 github-user" spellcheck="false" autocapitalize="none" autocomplete="off">
+              </label>
+              <div class="actions full">
+                <button class="button secondary" type="submit">打开安装工作流</button>
+                <a class="button secondary" id="fork-settings" hidden>设置 Environments</a>
+              </div>
+            </form>
+            <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#github-actions">配置 Secrets 和定时更新</a>
+          </details>
+        </article>
+
+        <article class="card engine-card engine-codespaces" aria-labelledby="codespaces-title">
+          <h3 id="codespaces-title">GitHub Codespaces</h3>
+          <p>交互式 SSH 安装与测试引擎</p>
+          <ul>
+            <li>在浏览器终端按提示验证 SSH</li>
+            <li>实时查看安装输出和错误信息</li>
+            <li>运行环境检查，也可在终端手动调试</li>
+          </ul>
+          <div class="actions">
+            <a class="button primary" href="https://codespaces.new/ZaoHub/HopWorld-Router?quickstart=1">打开 Codespaces</a>
+          </div>
+          <details class="engine-steps" open>
+            <summary>在终端检查与安装</summary>
+            <p>创建或恢复 Codespace，等待初始化完成。在网页终端先检查服务器。</p>
+            <pre id="check-command">.venv/bin/python landing/github_install.py check</pre>
+            <button type="button" class="button secondary" data-copy="check-command" hidden>复制检查命令</button>
+            <p>检查通过后运行安装。终端将提示输入地址、指纹及凭据。</p>
+            <pre id="install-command">.venv/bin/python landing/github_install.py install</pre>
+            <button type="button" class="button secondary" data-copy="install-command" hidden>复制安装命令</button>
+            <a class="plain-link" href="https://github.com/ZaoHub/HopWorld-Router/blob/main/landing/README.md#github-codespaces">查看终端与诊断说明</a>
+          </details>
+        </article>
+      </div>
+      <p class="engine-note quiet">使用你自己的 GitHub 账号及运行额度。SSH 凭据由自己的 GitHub Secrets 或 Codespaces 终端接收。<a href="https://docs.github.com/en/billing/concepts/product-billing/github-codespaces">查看 Codespaces 额度与费用</a></p>
+    </section>
+
+    <section class="shell command-section" aria-labelledby="requirements-title">
+      <div class="card requirements">
+        <h2 id="requirements-title">服务器安装条件</h2>
+        <dl>
+          <div><dt>系统</dt><dd>推荐 Ubuntu 22.04+ 或 Debian 12+，需要 systemd 和 curl。Ubuntu 18.04、CentOS 7 可使用发布版的旧系统安装入口。</dd></div>
+          <div><dt>SSH</dt><dd>使用 root 或免交互 sudo 账号。服务器需要能从所选 GitHub 环境访问，并能连接 GitHub 和系统软件源。Actions 入口填写公网 IP。</dd></div>
+          <div><dt>管理后台</dt><dd>安装后从自己的电脑建立 SSH 隧道，访问服务器的 <code>127.0.0.1:8080</code>。</dd></div>
+        </dl>
+        <details>
+          <summary>获取可信的 SSH 主机指纹</summary>
+          <p>在服务器供应商的控制台或已验证的 SSH 会话中运行下方命令，复制所用主机公钥的 SHA256 指纹。</p>
+          <pre>for key in /etc/ssh/ssh_host_*_key.pub; do
+  ssh-keygen -lf "$key"
+done</pre>
+        </details>
+      </div>
+    </section>
+
+    <section class="shell command-section" aria-labelledby="command-title">
+      <div class="card command-card">
+        <h2 id="command-title">在服务器终端安装</h2>
+        <p>用 root 登录目标服务器后运行。<a href="commands.html">查看全部安装与管理命令</a></p>
+        <div class="command-box">
+          <pre id="shell-command">( set -o pipefail; curl -fsSL https://raw.githubusercontent.com/ZaoHub/HopWorld-Router/v1.0.6/deploy/install.sh | bash )</pre>
+          <button type="button" class="button secondary" data-copy="shell-command" hidden>复制命令</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="shell footer"><span>HopWorld Router</span><a href="https://github.com/ZaoHub/HopWorld-Router">源码与文档</a></footer>
+</body>
+</html>

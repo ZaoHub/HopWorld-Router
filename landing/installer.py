@@ -139,7 +139,7 @@ def validation(data, web=False):
     return host, port, username, fingerprint, method, password, private_key
 
 
-def run_install(target, send, web=False):
+def ssh_execute(target, command, send, *, web=False, heartbeat=False):
     host, port, username, fingerprint, method, password, private_key = target
     send("status", "正在连接服务器并核对 SSH 主机指纹…")
     connection = socket.create_connection((host, port), timeout=12) if web else nullcontext()
@@ -148,24 +148,24 @@ def run_install(target, send, web=False):
         client.connect(host, port=port, username=username, password=password, pkey=private_key, sock=sock,
                        allow_agent=method == "agent", look_for_keys=False, timeout=12,
                        auth_timeout=15, banner_timeout=12, channel_timeout=15)
-        send("status", "SSH 已连接，正在执行 HopWorld-Router V1.0.2 安装…")
+        send("status", "SSH 已连接，正在执行远程任务…")
         transport = client.get_transport()
         transport.set_keepalive(20)
         with transport.open_session(timeout=15) as channel:
             channel.set_combine_stderr(True)
             shell = "bash" if username == "root" else "sudo -n bash"
-            channel.exec_command(f"{shell} -c {shlex.quote(INSTALL)}")
+            channel.exec_command(f"{shell} -c {shlex.quote(command)}")
             channel.shutdown_write()
             deadline = time.monotonic() + JOB_SECONDS
-            heartbeat = time.monotonic() + 15
+            next_heartbeat = time.monotonic() + 15
             decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
             while not channel.exit_status_ready() or channel.recv_ready():
                 now = time.monotonic()
                 if now >= deadline:
                     raise TimeoutError("安装等待超时，请检查服务器上的 HopWorld-Router 服务状态。")
-                if web and now >= heartbeat:
+                if (web or heartbeat) and now >= next_heartbeat:
                     send("heartbeat", "")
-                    heartbeat = now + 15
+                    next_heartbeat = now + 15
                 if channel.recv_ready():
                     fragment = decoder.decode(channel.recv(8192))
                     if fragment:
@@ -174,11 +174,15 @@ def run_install(target, send, web=False):
                     time.sleep(0.15)
             if trailing := decoder.decode(b"", final=True):
                 send("output", trailing)
-            code = channel.recv_exit_status()
-            if code:
-                send("error", f"安装退出，代码 {code}。请查看上方输出。")
-            else:
-                send("success", "安装完成。")
+            return channel.recv_exit_status()
+
+
+def run_install(target, send, web=False):
+    code = ssh_execute(target, INSTALL, send, web=web)
+    if code:
+        send("error", f"安装退出，代码 {code}。请查看上方输出。")
+    else:
+        send("success", "安装完成。")
 
 
 class Installer(BaseHTTPRequestHandler):

@@ -85,7 +85,7 @@ HopWorld Router 同时做两件事：**把运行本服务的机器网络做成�
 
 ## 安装教程
 
-Linux 服务器推荐先打开 [在线安装落地页](https://zaohub.github.io/HopWorld-Router/)：可在浏览器发起 SSH 安装，或复制终端一键命令；本机安装器、命令大全与端口说明也在该页。下面各平台折叠教程仍适用于手工部署与排障。
+Linux 服务器可从 [在线安装落地页](https://zaohub.github.io/HopWorld-Router/)进入 GitHub Actions 或 Codespaces。页面也提供本机安装器和终端命令。
 
 ### V1 部署端口与安全组
 
@@ -171,11 +171,13 @@ Ubuntu／Debian 测试环境可从源码构建带 SHA-256 校验文件的 `.deb`
 
 打开 [https://zaohub.github.io/HopWorld-Router/](https://zaohub.github.io/HopWorld-Router/)。页面支持：
 
-- **浏览器 / 本机安装器**：填写 SSH 地址、账号与主机指纹，由本机安装器连到服务器执行官方安装脚本；密码与密钥只留在本机进程。
+- **GitHub Actions**：使用自己 Fork 的工作流检查或安装一台或多台服务器，可配置定时更新。
+- **GitHub Codespaces**：在浏览器终端交互验证 SSH，执行环境检查与安装并查看实时日志。
+- **本机安装器**：下载工具包后，用自己电脑上的安装器连接服务器。
 - **终端一键命令**：在服务器以 root 复制粘贴安装命令（与下方「从 GitHub 一键安装」相同）。
 - **命令大全**：systemd、Docker、清理与排障常用命令。
 
-源码与静态页在仓库 [`landing/`](landing/)，由 GitHub Pages 发布。本机自建安装器见 [`landing/README.md`](landing/README.md)。
+源码与静态页在仓库 [`landing/`](landing/)，由 GitHub Pages 发布。两个 GitHub 引擎和本机安装器见 [`landing/README.md`](landing/README.md)。
 
 ### 从 GitHub 一键安装 V1
 

@@ -1,0 +1,98 @@
+name: HopWorld-Router 在线安装
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: '目标名称，多个以逗号分隔（如 vps1,vps2）'
+        required: true
+        default: vps1
+      mode:
+        description: 'check 检查 / install 安装 / update 更新现有软件包'
+        type: choice
+        options: [check, install, update]
+        default: check
+      version:
+        description: '正式发布版本'
+        type: choice
+        options: [v1.0.6, v1.0.5]
+        default: v1.0.6
+  schedule:
+    - cron: '23 19 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    if: >-
+      github.event.repository.fork && github.ref_name == github.event.repository.default_branch &&
+      (github.event_name == 'workflow_dispatch' ||
+       (vars.HOPWORLD_AUTO_UPDATE_TARGETS != '' && vars.HOPWORLD_AUTO_UPDATE_VERSION != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      targets: ${{ steps.prepare.outputs.targets }}
+      version: ${{ steps.prepare.outputs.version }}
+      mode: ${{ steps.prepare.outputs.mode }}
+    steps:
+      - id: prepare
+        env:
+          TARGETS: ${{ github.event_name == 'schedule' && vars.HOPWORLD_AUTO_UPDATE_TARGETS || inputs.targets }}
+          VERSION: ${{ github.event_name == 'schedule' && vars.HOPWORLD_AUTO_UPDATE_VERSION || inputs.version }}
+          MODE: ${{ github.event_name == 'schedule' && 'update' || inputs.mode }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          targets = [name.strip() for name in os.environ["TARGETS"].split(",")]
+          if not 1 <= len(targets) <= 10 or any(
+              not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name) for name in targets
+          ) or len(set(targets)) != len(targets):
+              raise SystemExit("请填写 1 至 10 个不重复的目标名称，只使用小写字母、数字和短横线。")
+          version = os.environ["VERSION"]
+          if version not in ("v1.0.6", "v1.0.5"):
+              raise SystemExit("请指定工作流支持的正式发布版本。")
+          mode = os.environ["MODE"]
+          if mode not in ("check", "install", "update"):
+              raise SystemExit("请选择 check、install 或 update。")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print(f"targets={json.dumps(targets)}", f"version={version}", f"mode={mode}", sep="\n", file=out)
+          PY
+
+  install:
+    name: ${{ matrix.target }} · ${{ needs.targets.outputs.mode }} · ${{ needs.targets.outputs.version }}
+    needs: targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.targets) }}
+    environment: hopworld-${{ matrix.target }}
+    concurrency:
+      group: hopworld-install-${{ matrix.target }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 准备 SSH 安装核心
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r landing/requirements.txt
+      - name: 在目标服务器执行
+        env:
+          MODE: ${{ needs.targets.outputs.mode }}
+          VERSION: ${{ needs.targets.outputs.version }}
+          HOPWORLD_SSH_HOST: ${{ secrets.HOPWORLD_SSH_HOST }}
+          HOPWORLD_SSH_PORT: ${{ secrets.HOPWORLD_SSH_PORT }}
+          HOPWORLD_SSH_USER: ${{ secrets.HOPWORLD_SSH_USER }}
+          HOPWORLD_SSH_FINGERPRINT: ${{ secrets.HOPWORLD_SSH_FINGERPRINT }}
+          HOPWORLD_SSH_PASSWORD: ${{ secrets.HOPWORLD_SSH_PASSWORD }}
+          HOPWORLD_SSH_PRIVATE_KEY: ${{ secrets.HOPWORLD_SSH_PRIVATE_KEY }}
+          HOPWORLD_SSH_KEY_PASSPHRASE: ${{ secrets.HOPWORLD_SSH_KEY_PASSPHRASE }}
+        run: .venv/bin/python landing/github_install.py "$MODE" --version "$VERSION" --actions
