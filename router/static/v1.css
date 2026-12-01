@@ -1089,7 +1089,9 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-net-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; margin-top: 12px; }
 .v1-net-form label, .v1-net-check { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
 .v1-net-form :is(input:not([type="checkbox"]), select) { width: 100%; min-width: 0; max-width: 100%; height: 36px; min-height: 36px; padding: 0 10px; }
-.v1-net-check { display: flex; align-items: center; gap: 8px; }
+.v1-net-form .v1-net-check { display: flex; align-items: center; justify-content: flex-start; gap: 8px; }
+.v1-net-form .v1-net-check input { width: 16px; height: 16px; margin: 0; flex: none; }
+.v1-table .secondary { width: auto; min-height: 32px; padding: 0 10px; }
 .v1-net-form .v1-actions, .v1-net-form .v1-net-wide, .v1-net-status { grid-column: 1 / -1; }
 .v1-net-form .v1-actions > button { flex: none; width: auto; min-height: 36px; padding: 0 16px; }
 .v1-net-status { min-height: 1.4em; color: var(--v1-muted); }

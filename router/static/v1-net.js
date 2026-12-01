@@ -20,6 +20,25 @@
     NOT_FOUND: '没有找到对应记录',
     UPSTREAM_UNSUPPORTED: '上游不可用',
   };
+  const labels = {
+    local_direct: '本地直连', remote_proxy: '远程代理', wireguard_peer: 'WireGuard', remote_gateway: '远程网关',
+    unknown: '未知', verified: '已验证', rejected: '已拒绝', reserved: '已预留', active: '使用中', grace: '宽限',
+    released: '已释放', quarantined: '隔离', revoked: '已撤销', client_direct: '客户端直连', router_gateway: '路由器网关',
+    block: '阻断', same_region: '同地区', allow_other_region: '允许跨地区', complete: '已核对', unverified: '未完整读取',
+    logical_identity: '逻辑身份', l3_tunnel: '三层隧道', proxy_only: '仅代理',
+  };
+  function label(value) {
+    if (value == null || value === '') return '—';
+    return labels[value] || String(value);
+  }
+  function placeholder(select, text) {
+    if (select.options.length) return;
+    const option = element('option', text);
+    option.value = '';
+    option.disabled = true;
+    option.selected = true;
+    select.append(option);
+  }
   const note = '虚拟地址只来自私有网段。公网出口只显示实际探测结果；没有探测结果时标为未知。这里不会把“已防泄漏”当作检测结论。数据面默认不改写主机路由或防火墙。';
 
   function element(tag, text, className) {
@@ -125,7 +144,7 @@
       field('网关', 'gateway', '10.253.1.1'),
       field('租期秒数', 'lease_ttl_seconds', '86400', 'number'),
     );
-    const risk = element('label', null, 'v1-net-check v1-net-wide');
+    const risk = element('label', null, 'v1-checkbox v1-net-check v1-net-wide');
     const box = element('input');
     box.type = 'checkbox';
     box.name = 'accept_unverified_conflict';
@@ -157,7 +176,7 @@
       }
     });
     const pools = table(['网段', '已用', '可用', '利用率', '冲突检查'], (data.pools || []).map(pool => [
-      pool.cidr, pool.used, pool.usable, pool.utilization, data.conflict_check,
+      pool.cidr, pool.used, pool.usable, pool.utilization, label(data.conflict_check),
     ]));
     const leases = table(['地址', '状态', '静态', '证据', '到期', ''], (data.leases || []).map(lease => {
       const button = element('button', '释放', 'secondary');
@@ -169,7 +188,7 @@
         catch (error) { showError(status, error); return; }
         window.hopworldNet.show('net-ip');
       });
-      return [lease.address, lease.state, lease.is_static ? '是' : '否', '配置', lease.expires_at, button];
+      return [lease.address, label(lease.state), lease.is_static ? '是' : '否', '配置', lease.expires_at, button];
     }));
     const poolCard = card('地址池');
     poolCard.append(form, pools);
@@ -226,7 +245,7 @@
         });
         const measured = node.measured || {};
         return [
-          node.country_code, node.kind, node.status, measured.ip_family,
+          node.country_code, label(node.kind), label(node.status), measured.ip_family,
           measured.tcp_ok ? '是' : '否', measured.udp_ok ? '是' : '否',
           measured.evidence, measured.reason, probe,
         ];
@@ -271,7 +290,7 @@
     const poolCard = card('出口池');
     poolCard.append(poolForm, table(
       ['名称', '国家', '失败模式', '节点数'],
-      (data.pools || []).map(pool => [pool.name, pool.country_code, pool.failure_mode, (pool.node_ids || []).length]),
+      (data.pools || []).map(pool => [pool.name, pool.country_code, label(pool.failure_mode), (pool.node_ids || []).length]),
     ));
     root.replaceChildren(nodeCard, poolCard);
   }
@@ -284,10 +303,11 @@
     const device = element('select');
     device.name = 'device_id';
     (data.devices || []).forEach(item => {
-      const option = element('option', `${item.name} · ${item.route_mode} · r${item.revision}`);
+      const option = element('option', `${item.name} · ${label(item.route_mode)} · 版本 ${item.revision}`);
       option.value = item.id;
       device.append(option);
     });
+    placeholder(device, '还没有设备');
     const pool = element('select');
     pool.name = 'egress_pool_id';
     (egress.pools || []).forEach(item => {
@@ -295,6 +315,7 @@
       option.value = item.id;
       pool.append(option);
     });
+    placeholder(pool, '还没有出口池');
     form.append(element('label', '设备'), element('label', '出口池'));
     form.children[0].append(device);
     form.children[1].append(pool);
@@ -334,10 +355,16 @@
       catch (error) { showError(status, error); return; }
       window.hopworldNet.show('net-policy');
     });
-    const preview = element('pre', JSON.stringify((data.devices || []).map(item => ({
-      device_id: item.id, revision: item.revision, route_mode: item.route_mode, error: item.error, policy: item.policy,
-    })), null, 2));
-    const policyCard = card('策略版本');
+    const preview = table(
+      ['设备', '版本', '路由', '国家', '出口', '说明'],
+      (data.devices || []).map(item => [
+        item.name, item.revision, label(item.route_mode),
+        item.egress && item.egress.country_code,
+        item.egress && item.egress.evidence,
+        item.error ? (messages[item.error.code] || item.error.message) : '当前版本',
+      ]),
+    );
+    const policyCard = card('策略版本', '发布会生成新的版本号。没有设备时不能发布或回滚。');
     policyCard.append(form, preview);
     root.replaceChildren(policyCard);
   }
@@ -367,14 +394,16 @@
           window.hopworldNet.show('net-identity');
         });
         return [
-          device.name, device.platform, device.status, device.address, device.address_evidence,
+          device.name, device.platform, label(device.status), device.address, device.address_evidence,
           device.egress && device.egress.observed_ip, device.egress && device.egress.evidence,
-          device.dns, device.last_seen_at, revoke,
+          label(device.dns), device.last_seen_at, revoke,
         ];
       }),
     );
-    const identityCard = card('设备身份');
-    identityCard.append(pairing, status, rows);
+    const identityActions = element('div', null, 'v1-actions');
+    identityActions.append(pairing);
+    const identityCard = card('设备身份', '配对码只显示一次。撤销后设备令牌立即失效，租约进入隔离期。');
+    identityCard.append(identityActions, status, rows);
     root.replaceChildren(identityCard);
   }
 
