@@ -134,7 +134,9 @@
     const status = statusLine();
     const submit = element('button', '创建地址池', 'primary');
     submit.type = 'submit';
-    form.append(risk, submit, status);
+    const actions = element('div', null, 'v1-actions v1-net-wide');
+    actions.append(submit);
+    form.append(risk, actions, status);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const input = Object.fromEntries(new FormData(form));
@@ -182,7 +184,7 @@
     const nodeForm = element('form', null, 'v1-net-form');
     const upstream = element('select');
     upstream.name = 'upstream_ref';
-    const direct = element('option', '不关联上游（本地直连出口）');
+    const direct = element('option', '本地直连');
     direct.value = '';
     upstream.append(direct);
     (data.upstreams || []).forEach(item => {
@@ -195,7 +197,9 @@
     nodeForm.append(field('国家码', 'country_code', 'JP'), upstreamLabel, field('城市（仅配置）', 'city', ''));
     const create = element('button', '登记出口', 'primary');
     create.type = 'submit';
-    nodeForm.append(create, status);
+    const nodeActions = element('div', null, 'v1-actions v1-net-wide');
+    nodeActions.append(create);
+    nodeForm.append(nodeActions, status);
     nodeForm.addEventListener('submit', async event => {
       event.preventDefault();
       const input = Object.fromEntries(new FormData(nodeForm));
@@ -232,8 +236,8 @@
     poolForm.append(field('池名称', 'name', 'JP'), field('国家码', 'country_code', 'JP'));
     const mode = element('select');
     mode.name = 'failure_mode';
-    ['block', 'same_region', 'allow_other_region'].forEach(value => {
-      const option = element('option', value);
+    [['block', '阻断'], ['same_region', '同地区'], ['allow_other_region', '允许跨地区']].forEach(([value, label]) => {
+      const option = element('option', label);
       option.value = value;
       mode.append(option);
     });
@@ -241,7 +245,9 @@
     modeLabel.append(mode);
     const save = element('button', '创建出口池', 'primary');
     save.type = 'submit';
-    poolForm.append(modeLabel, save);
+    const poolActions = element('div', null, 'v1-actions v1-net-wide');
+    poolActions.append(save);
+    poolForm.append(modeLabel, poolActions);
     poolForm.addEventListener('submit', async event => {
       event.preventDefault();
       const input = Object.fromEntries(new FormData(poolForm));
@@ -302,7 +308,9 @@
       rollback.disabled = true;
       status.textContent = '还没有设备，不能发布或回滚策略。';
     }
-    form.append(save, rollback, status);
+    const policyActions = element('div', null, 'v1-actions v1-net-wide');
+    policyActions.append(save, rollback);
+    form.append(policyActions, status);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const input = Object.fromEntries(new FormData(form));
