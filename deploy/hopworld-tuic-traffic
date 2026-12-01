@@ -1,47 +1,145 @@
 #!/bin/sh
-# The sudo entry accepts no arguments. Only this helper's count-only tables are writable.
+# The sudo entry accepts no arguments. Only this helper's count-only rules are writable.
+# shortcut: iptables rules disappear on reboot or a firewall reload, and the next sample starts a new counter.
 set -eu
 export LC_ALL=C
 [ "$#" -eq 0 ]
-IFS=' ' read -r action id port scope epoch extra
+IFS=' ' read -r action id port scope epoch protos extra
 case "$id" in ''|*[!0-9a-f]*) exit 1 ;; esac
 [ "${#id}" -eq 24 ]
 [ -z "$extra" ]
 table="hwr_tuic_$id"
+in_chain="i$id"
+out_chain="o$id"
 nft=/usr/sbin/nft
 [ -x "$nft" ] || nft=/sbin/nft
-[ -x "$nft" ]
+[ -x "$nft" ] || nft=
 
 case "$action" in
     remove)
-        [ -z "$port$scope$epoch" ]
-        exec "$nft" delete table inet "$table"
-        ;;
-    sample)
-        case "$port" in ''|*[!0-9]*) exit 1 ;; esac
-        [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
-        case "$epoch" in ''|*[!0-9a-f]*) exit 1 ;; esac
-        [ "${#epoch}" -eq 24 ]
-        case "$scope" in
-            loopback) inbound='ip daddr 127.0.0.1'; outbound='ip saddr 127.0.0.1' ;;
-            ipv4) inbound='meta nfproto ipv4'; outbound="$inbound" ;;
-            ipv6) inbound='meta nfproto ipv6'; outbound="$inbound" ;;
-            dual) inbound=; outbound= ;;
-            *) exit 1 ;;
-        esac
-        if "$nft" -j list table inet "$table" 2>/dev/null; then
-            exit 0
+        [ -z "${port}${scope}${epoch}${protos}" ]
+        if [ -n "$nft" ]; then
+            "$nft" delete table inet "$table" 2>/dev/null || true
         fi
-        "$nft" -f - <<EOF
-create table inet $table
-add counter inet $table up_$epoch
-add counter inet $table down_$epoch
-add chain inet $table input { type filter hook input priority 100; policy accept; }
-add chain inet $table output { type filter hook output priority 100; policy accept; }
-add rule inet $table input $inbound udp dport $port counter name up_$epoch
-add rule inet $table output $outbound udp sport $port counter name down_$epoch
-EOF
-        exec "$nft" -j list table inet "$table"
+        for spec in iptables:iptables-save ip6tables:ip6tables-save; do
+            bin=${spec%%:*}
+            command -v "$bin" >/dev/null 2>&1 || continue
+            for name in "$in_chain" "$out_chain" "h$id"; do
+                "$bin" -nL "$name" >/dev/null 2>&1 || continue
+                while "$bin" -C INPUT -j "$name" >/dev/null 2>&1; do "$bin" -D INPUT -j "$name"; done
+                while "$bin" -C OUTPUT -j "$name" >/dev/null 2>&1; do "$bin" -D OUTPUT -j "$name"; done
+                "$bin" -F "$name"
+                "$bin" -X "$name"
+            done
+        done
+        exit 0
         ;;
+    sample) ;;
     *) exit 1 ;;
 esac
+
+case "$port" in ''|*[!0-9]*) exit 1 ;; esac
+[ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+case "$epoch" in ''|*[!0-9a-f]*) exit 1 ;; esac
+[ "${#epoch}" -eq 24 ]
+case "${protos:-udp}" in
+    udp) rules=udp ;;
+    tcp) rules=tcp ;;
+    both) rules='tcp udp' ;;
+    *) exit 1 ;;
+esac
+case "$scope" in
+    loopback) in_match='-d 127.0.0.1'; out_match='-s 127.0.0.1'; v4=1; v6=0 ;;
+    ipv4) in_match=; out_match=; v4=1; v6=0 ;;
+    ipv6) in_match=; out_match=; v4=0; v6=1 ;;
+    dual) in_match=; out_match=; v4=1; v6=1 ;;
+    *) exit 1 ;;
+esac
+
+if [ -n "$nft" ]; then
+    case "$scope" in
+        loopback) inbound='ip daddr 127.0.0.1'; outbound='ip saddr 127.0.0.1' ;;
+        ipv4) inbound='meta nfproto ipv4'; outbound=$inbound ;;
+        ipv6) inbound='meta nfproto ipv6'; outbound=$inbound ;;
+        dual) inbound=; outbound= ;;
+    esac
+    if "$nft" -j list table inet "$table" 2>/dev/null; then
+        exit 0
+    fi
+    {
+        echo "create table inet $table"
+        echo "add counter inet $table up_$epoch"
+        echo "add counter inet $table down_$epoch"
+        echo "add chain inet $table input { type filter hook input priority 100; policy accept; }"
+        echo "add chain inet $table output { type filter hook output priority 100; policy accept; }"
+        for proto in $rules; do
+            echo "add rule inet $table input $inbound $proto dport $port counter name up_$epoch"
+            echo "add rule inet $table output $outbound $proto sport $port counter name down_$epoch"
+        done
+    } | "$nft" -f -
+    exec "$nft" -j list table inet "$table"
+fi
+
+ensure() {
+    bin=$1
+    # Upload is only counted on INPUT, download only on OUTPUT. One chain on both hooks would count loopback twice.
+    "$bin" -nL "$in_chain" >/dev/null 2>&1 || {
+        "$bin" -N "$in_chain"
+        for proto in $rules; do
+            # shellcheck disable=SC2086
+            "$bin" -A "$in_chain" $in_match -p "$proto" --dport "$port" -m comment --comment "up_$epoch" -j RETURN
+        done
+    }
+    "$bin" -nL "$out_chain" >/dev/null 2>&1 || {
+        "$bin" -N "$out_chain"
+        for proto in $rules; do
+            # shellcheck disable=SC2086
+            "$bin" -A "$out_chain" $out_match -p "$proto" --sport "$port" -m comment --comment "down_$epoch" -j RETURN
+        done
+    }
+    "$bin" -C INPUT -j "$in_chain" >/dev/null 2>&1 || "$bin" -I INPUT 1 -j "$in_chain"
+    "$bin" -C OUTPUT -j "$out_chain" >/dev/null 2>&1 || "$bin" -I OUTPUT 1 -j "$out_chain"
+}
+
+[ "$v4" -eq 0 ] || { command -v iptables >/dev/null 2>&1 && command -v iptables-save >/dev/null 2>&1; }
+[ "$v6" -eq 0 ] || { command -v ip6tables >/dev/null 2>&1 && command -v ip6tables-save >/dev/null 2>&1; }
+[ "$v4" -eq 0 ] || ensure iptables
+[ "$v6" -eq 0 ] || ensure ip6tables
+
+found=
+up=0
+down=0
+for spec in iptables-save ip6tables-save; do
+    case $spec in
+        iptables-save) [ "$v4" -eq 1 ] || continue ;;
+        ip6tables-save) [ "$v6" -eq 1 ] || continue ;;
+    esac
+    # Leading [packets:bytes] is the rule counter. Chain counters are ignored.
+    line=$("$spec" -c -t filter | awk -v in_chain="$in_chain" -v out_chain="$out_chain" '
+        ($0 ~ ("-A " in_chain " ") || $0 ~ ("-A " out_chain " ")) && /comment/ && match($0, /(up|down)_[0-9a-f]+/) {
+            token = substr($0, RSTART, RLENGTH)
+            if (!match($0, /^\[[0-9]+:[0-9]+\]/)) next
+            split(substr($0, 2, RLENGTH - 2), pair, ":")
+            direction = substr(token, 1, index(token, "_") - 1)
+            name = substr(token, index(token, "_") + 1)
+            if (epoch && epoch != name) bad = 1
+            epoch = name
+            if (direction == "up") up += pair[2]
+            else down += pair[2]
+        }
+        END {
+            if (bad || !epoch) exit 2
+            printf "%s %s %s\n", epoch, up + 0, down + 0
+        }') || exit 1
+    set -- $line
+    [ "$#" -eq 3 ]
+    if [ -n "$found" ] && [ "$found" != "$1" ]; then
+        exit 1
+    fi
+    found=$1
+    up=$((up + $2))
+    down=$((down + $3))
+done
+[ -n "$found" ]
+printf '{"nftables":[{"counter":{"name":"up_%s","bytes":%s}},{"counter":{"name":"down_%s","bytes":%s}}]}\n' \
+    "$found" "$up" "$found" "$down"

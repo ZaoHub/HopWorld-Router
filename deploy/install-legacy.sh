@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+install_traffic_helper() {
+  local source=$1 tmp
+  install -d -m 755 /usr/lib/hopworld-router/deploy
+  install -m 755 "$source/deploy/hopworld-tuic-traffic" /usr/lib/hopworld-router/deploy/hopworld-tuic-traffic
+  tmp=$(mktemp)
+  printf '%s\n' 'hopworld-router ALL=(root) NOPASSWD: /usr/lib/hopworld-router/deploy/hopworld-tuic-traffic' >"$tmp"
+  visudo -cf "$tmp" >/dev/null
+  install -m 440 "$tmp" /etc/sudoers.d/hopworld-router-tuic-traffic
+  rm -f -- "$tmp"
+}
+
 ready() {
   local attempt
   for ((attempt=0; attempt<20; attempt++)); do
@@ -48,6 +59,7 @@ main() (
   if [[ -L "$root/current" && -f "$unit" ]] && grep -Fxq "WorkingDirectory=$root/current" "$unit"; then
     previous=$(readlink "$root/current")
     if [[ "$previous" == "$release" ]]; then
+      install_traffic_helper "$release"
       systemctl enable hopworld-router.service
       systemctl start hopworld-router.service
       ready
@@ -140,6 +152,7 @@ PY
   ln -s "$release" "$workdir/current"
   mv -Tf "$workdir/current" "$root/current"
   install -m 644 "$release/deploy/hopworld-router-legacy.service" "$unit"
+  install_traffic_helper "$release"
   systemctl daemon-reload
   systemctl enable hopworld-router.service
   systemctl start hopworld-router.service
