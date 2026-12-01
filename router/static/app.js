@@ -630,15 +630,15 @@ function renderRuntimeUpdate(runtime, {replaceChannelDraft = false} = {}) {
   }
   if ($('#v1-update-running-commit')) $('#v1-update-running-commit').textContent = `Commit: ${commit}`;
   if ($('#v1-update-install-kind')) {
-    $('#v1-update-install-kind').textContent = runtime.installation === 'package' ? 'APT 安装' : 'Git / 源码安装';
+    $('#v1-update-install-kind').textContent = runtime.installation === 'legacy' ? '旧系统 Release 安装' : runtime.installation === 'package' ? 'APT 安装' : 'Git / 源码安装';
   }
   if (health) {
     const ok = runtime.health === 'ok';
     health.dataset.state = ok ? 'ok' : (runtime.migrated ? 'pending' : 'pending');
-    health.textContent = ok ? '运行正常' : (runtime.migrated ? '运行时待校验' : '待迁移独立运行时');
+    health.textContent = runtime.installation === 'legacy' ? '通过 GitHub Release 升级' : ok ? '运行正常' : (runtime.migrated ? '运行时待校验' : '待迁移独立运行时');
   }
   const migrate = $('#v1-update-migrate');
-  if (migrate) migrate.hidden = !!runtime.migrated;
+  if (migrate) migrate.hidden = runtime.installation === 'legacy' || !!runtime.migrated;
   if (runtime.channel === 'stable' || runtime.channel === 'development') {
     const keepDraft = !replaceChannelDraft && trackingChannelChanged();
     if (!keepDraft) trackingChannel.value = runtime.channel;

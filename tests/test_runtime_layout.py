@@ -61,6 +61,28 @@ class RuntimeLayoutTests(unittest.TestCase):
         self.assertEqual(status['running_version'], '1.0.6')
         self.assertEqual(status['running_commit'], commit)
 
+    def test_legacy_install_reports_release_commit_and_only_previews_files(self):
+        source, tip = 'c' * 40, 'd' * 40
+        runtime_layout.set_channel('development', root=self.root)
+
+        def fetch(url):
+            if url.endswith('/commits/main'):
+                return {'sha': tip}
+            if url.endswith(f'/compare/{source}...{tip}'):
+                return {'files': [{'filename': 'router/server.py', 'status': 'modified'}]}
+            raise AssertionError(url)
+
+        with patch.dict('os.environ', {'HOPWORLD_LEGACY_INSTALL': '1', 'HOPWORLD_SOURCE_COMMIT': source}):
+            status = runtime_layout.status(self.root)
+            result = incremental_update.check(root=self.root, fetch=fetch)
+            with self.assertRaisesRegex(ValueError, '旧系统安装仅支持文件预览'):
+                incremental_update.apply(root=self.root, fetch=fetch, start_unit=False)
+        self.assertEqual((status['installation'], status['running_commit']), ('legacy', source))
+        self.assertEqual(result['changed_files'], ['router/server.py'])
+        self.assertFalse(result['apply_ready'])
+        with patch.dict('os.environ', {'HOPWORLD_LEGACY_INSTALL': '1', 'HOPWORLD_SOURCE_COMMIT': 'not-a-commit'}):
+            self.assertEqual(runtime_layout.status(self.root)['running_commit'], '')
+
     def test_update_lock_rejects_concurrent_holders(self):
         lock = Path(self.temp.name) / 'update.lock'
         with runtime_layout.update_lock(lock, blocking=False):

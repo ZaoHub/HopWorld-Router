@@ -331,6 +331,11 @@ def status(root=None):
     installation = 'package' if installed_package else 'project'
     running_id = current.name if current else state.get('running_id', '')
     running_commit = meta.get('commit') or state.get('running_commit', '')
+    if os.environ.get('HOPWORLD_LEGACY_INSTALL') == '1':
+        installation = 'legacy'
+        source = os.environ.get('HOPWORLD_SOURCE_COMMIT', '').strip().lower()
+        if not running_commit and re.fullmatch(r'[0-9a-f]{40}', source):
+            running_commit = source
     healthy = bool(current and (current / 'router').is_dir())
     channel = state.get('channel') or 'stable'
     if channel_path:

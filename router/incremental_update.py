@@ -26,6 +26,7 @@ RUNTIME_RELEASE_TAG = os.environ.get('HOPWORLD_RUNTIME_RELEASE_TAG', 'runtime-v1
 PENDING = 'pending-apply.json'
 UNIT = 'hopworld-router-runtime-update.service'
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+LEGACY_UPDATE_MESSAGE = '旧系统安装仅支持文件预览。请按目标 GitHub Release 的旧系统安装说明升级。'
 
 
 def _json(url):
@@ -162,6 +163,10 @@ def check(*, root=None, fetch=_json):
         changes.append(entry)
     if not changes:
         result['note'] = 'main 有提交，但没有可增量的程序文件变更'
+        return result
+    if runtime.get('installation') == 'legacy':
+        result.update(state='available', changes=changes, changed_files=[item['path'] for item in changes],
+                      note='已列出与 main 的文件差异。' + LEGACY_UPDATE_MESSAGE)
         return result
     artifact = False
     note = '已列出与 main 的文件差异。'

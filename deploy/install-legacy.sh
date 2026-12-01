@@ -48,6 +48,7 @@ main() (
   local root=/opt/hopworld-router-legacy
   local data=/var/lib/hopworld-router
   local unit=/etc/systemd/system/hopworld-router.service
+  local dropin=/etc/systemd/system/hopworld-router.service.d/source-commit.conf
   local release=$root/releases/$version
   local python_url=https://github.com/astral-sh/python-build-standalone/releases/download/20261110
   local python_archive=cpython-3.11.18%2B20261110-${arch}-unknown-linux-gnu-install_only_stripped.tar.gz
@@ -88,11 +89,16 @@ main() (
         ln -s "$previous" "$workdir/current"
         mv -Tf "$workdir/current" "$root/current"
         install -m 644 "$workdir/previous.service" "$unit"
+        if [[ -f "$workdir/previous-source-commit.conf" ]]; then
+          install -m 644 "$workdir/previous-source-commit.conf" "$dropin"
+        else
+          rm -f -- "$dropin"
+        fi
         systemctl daemon-reload
         if (( was_active )); then systemctl start hopworld-router.service; fi
       else
         systemctl disable hopworld-router.service >/dev/null 2>&1 || true
-        rm -f -- "$unit" "$root/current"
+        rm -f -- "$unit" "$dropin" "$root/current"
         systemctl daemon-reload
       fi
       rm -rf -- "$release"
@@ -111,6 +117,9 @@ main() (
   tar --no-same-owner --strip-components=1 -xzf "$workdir/python.tar.gz" -C "$stage/python"
   local py=$stage/python/bin/python3
   (cd "$stage"; "$py" -c 'import ssl, sqlite3, sys; from router.version import VERSION; assert VERSION == sys.argv[1]' "$version")
+  # GitHub tag archives carry the tagged commit in the pax global header.
+  local commit
+  commit=$("$py" -c 'import re, sys, tarfile; c = tarfile.open(sys.argv[1]).pax_headers.get("comment", ""); print(c if re.fullmatch("[0-9a-f]{40}", c) else "")' "$workdir/router.tar.gz")
   if [[ -n "$previous" ]]; then
     "$py" - "$version" "${previous##*/}" <<'PYTHON'
 import sys
@@ -120,6 +129,7 @@ if requested <= installed:
     raise SystemExit('请使用更新版本。')
 PYTHON
     cp -- "$unit" "$workdir/previous.service"
+    if [[ -f "$dropin" ]]; then cp -- "$dropin" "$workdir/previous-source-commit.conf"; fi
   fi
   "$py" -m pip --disable-pip-version-check install -r "$stage/requirements.txt"
   if ! id hopworld-router >/dev/null 2>&1; then
@@ -152,6 +162,12 @@ PY
   ln -s "$release" "$workdir/current"
   mv -Tf "$workdir/current" "$root/current"
   install -m 644 "$release/deploy/hopworld-router-legacy.service" "$unit"
+  if [[ -n "$commit" ]]; then
+    install -d -m 755 "${dropin%/*}"
+    printf '[Service]\nEnvironment=HOPWORLD_SOURCE_COMMIT=%s\n' "$commit" >"$dropin"
+  else
+    rm -f -- "$dropin"
+  fi
   install_traffic_helper "$release"
   systemctl daemon-reload
   systemctl enable hopworld-router.service
