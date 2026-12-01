@@ -33,6 +33,7 @@ from router import autostart, incremental_update, runtime_layout, system_update
 from router.database_backup import data_lock, snapshot
 from router.node_export import EXPORT_FORMATS, export_client_config
 from router.network_security import API as SECURITY_API, NetworkSecurity
+from router.network import Network
 from router.security_dns import build_secure_dns_config, require_sing_box_version
 from router.admin_auth import (ADMIN_ACCOUNT_KEY, ADMIN_PASSWORD_KEY, DEFAULT_PASSWORD, MIN_PASSWORD_LENGTH,
                                matches_password, password_record)
@@ -229,6 +230,7 @@ class Store:
         self.publisher_traffic = PublisherTraffic(self.connect)
         self.security = NetworkSecurity(self)
         self.updates = UpdateCenter(self)
+        self.network = Network(self)
 
     def _migrate_upstream_ids(self, db):
         manual = [row['link'] for row in db.execute('SELECT link FROM manual_nodes ORDER BY rowid')]
@@ -2987,7 +2989,7 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 page = page.replace(b'data-initial-setup="false"', b'data-initial-setup="true"', 1)
             self.reply(200, page, 'text/html; charset=utf-8', PAGE_HEADERS)
 
-        def authorized(self, *, allow_initial=False):
+        def authorized(self, *, allow_initial=False, quiet=False):
             self.initial_session = False
             session = self.session_id()
             if session:
@@ -2995,10 +2997,12 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     expires, initial = sessions.get(session, (0, False))
                 if expires > time.monotonic():
                     if initial and not self.local_initialization():
-                        self.json(403, {'error': '请通过本机地址或 SSH 隧道完成首次登录'})
+                        if not quiet:
+                            self.json(403, {'error': '请通过本机地址或 SSH 隧道完成首次登录'})
                         return False
                     if initial and not allow_initial:
-                        self.json(403, {'error': '请先修改默认密码'})
+                        if not quiet:
+                            self.json(403, {'error': '请先修改默认密码'})
                         return False
                     self.initial_session = initial
                     return True
@@ -3013,6 +3017,8 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
             except (ValueError, UnicodeError):
                 ok = False
             if not ok:
+                if quiet:
+                    return False
                 if getattr(self, 'browser_login', False):
                     self.login_page()
                 elif self.headers.get('Accept') == 'application/json':
@@ -3143,6 +3149,8 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
                 return self.reply(200, store.subscription(), 'text/plain; charset=utf-8')
             if not self.management_permitted(): return
+            if path.startswith('/api/v1/net'):
+                return store.network.handle(self)
             if path == '/login':
                 return self.login_page()
             if path in ('/login.css', '/login.js', '/v1-theme-neon-fusion.css'):
@@ -3261,6 +3269,7 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
             if path == '/v1-icons.js': return self.reply(200, (STATIC / 'v1-icons.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/v1-overview-secret.js': return self.reply(200, (STATIC / 'v1-overview-secret.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/v1-about.js': return self.reply(200, (STATIC / 'v1-about.js').read_bytes(), 'application/javascript; charset=utf-8')
+            if path == '/v1-net.js': return self.reply(200, (STATIC / 'v1-net.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/v1.css': return self.reply(200, (STATIC / 'v1.css').read_bytes(), 'text/css; charset=utf-8')
             if path == '/v1-theme.js': return self.reply(200, (STATIC / 'v1-theme.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/app.js': return self.reply(200, (STATIC / 'app.js').read_bytes(), 'application/javascript; charset=utf-8')
@@ -3405,15 +3414,34 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
             self.reply(404, 'Not found', 'text/plain; charset=utf-8')
 
         def do_PUT(self):
-            if not urlsplit(self.path).path.startswith(SECURITY_API):
+            path = urlsplit(self.path).path
+            if path.startswith('/api/v1/net'):
+                if getattr(self.server, 'subscription_only', False):
+                    return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
+                if not self.management_permitted():
+                    return
+                return store.network.handle(self)
+            if not path.startswith(SECURITY_API):
                 return self.json(404, {'error': '请求不存在'})
             self.do_POST()
+
+        def do_DELETE(self):
+            if getattr(self.server, 'subscription_only', False):
+                return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
+            if not self.management_permitted():
+                return
+            path = urlsplit(self.path).path
+            if path.startswith('/api/v1/net'):
+                return store.network.handle(self)
+            self.json(404, {'error': '请求不存在'})
 
         def do_POST(self):
             if getattr(self.server, 'subscription_only', False):
                 return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
             if not self.management_permitted(): return
             path = urlsplit(self.path).path
+            if path.startswith('/api/v1/net'):
+                return store.network.handle(self)
             initial_paths = ('/api/v1/management/initial-password', '/logout')
             if path != '/login' and not self.authorized(allow_initial=path in initial_paths): return
             # Same-origin CSRF check: browser Origin must match this request's Host.
