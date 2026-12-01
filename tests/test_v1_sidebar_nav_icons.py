@@ -15,6 +15,10 @@ LINKS = [
     ('certificates', '域名与证书', 'shield', 'M20 13c0 5-3.5 7.5-7.66 8.95'),
     ('public', '公网接入', 'globe', '<circle cx="12" cy="12" r="10"/>'),
     ('traffic', '流量监控', 'activity', 'M22 12h-2.48a2 2 0 0 0-1.93 1.46'),
+    ('net-ip', '虚拟 IP 管理', 'map-pin', 'M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z'),
+    ('net-egress', '出口 IP 池', 'radio', 'M4.9 19.1C1 15.2 1 8.8 4.9 4.9'),
+    ('net-policy', '网络策略', 'file', 'M15 12h-5'),
+    ('net-identity', '网络身份监控', 'users', 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'),
     ('settings', '系统设置', 'settings', 'M9.671 4.136a2.34 2.34 0 0 1 4.659 0'),
     ('about', '关于', 'info', '<path d="M12 16v-4"/>'),
 ]
@@ -26,7 +30,7 @@ class SidebarNavIconTests(unittest.TestCase):
     def test_nine_lucide_icons_share_size_and_stroke(self):
         nav = re.search(r'<nav id="v1-navigation".*?</nav>', HTML, re.S).group(0)
         anchors = re.findall(r'<a href="#[^"]+" data-v1-link="[^"]+"[^>]*>.*?</a>', nav, re.S)
-        self.assertEqual(len(anchors), 9)
+        self.assertEqual(len(anchors), len(LINKS))
         for (key, label, _name, snippet), anchor in zip(LINKS, anchors):
             with self.subTest(link=key):
                 self.assertIn(f'data-v1-link="{key}"', anchor)
