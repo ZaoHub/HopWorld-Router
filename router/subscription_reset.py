@@ -7,6 +7,7 @@ toward the same target generation and never reloads revoked credentials.
 """
 
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -19,6 +20,7 @@ IDLE = 'IDLE'
 SUCCEEDED = 'SUCCEEDED'
 LOCKED = 'FAILED_LOCKED'
 IN_PROGRESS = ('PREPARE', 'REVOKING', 'TERMINATING', 'APPLYING', 'VERIFYING')
+_KEY = re.compile(r'[!-~]{1,128}')
 
 _mutex = threading.Lock()
 
@@ -79,35 +81,48 @@ def _rotated_profile(profile):
     return updated
 
 
-def _secrets_of(local, profiles, ikev2):
+def _secrets_of(local, profiles):
     values = {local.get(k) for k in ('uuid', 'short_id', 'hy2_password', 'tuic_password',
                                       'native_hysteria_password')}
     for profile in profiles.values():
         values.update(profile.get(k) for k in ('uuid', 'password', 'tuic_password', 'short_id'))
-    values.add(ikev2.get('psk'))
     return {value for value in values if isinstance(value, str) and len(value) >= 8}
 
 
-def full_reset(store):
+def _public(current):
+    return {'ok': current.get('phase') == SUCCEEDED, 'generation': current.get('generation'),
+            'operation_id': current.get('operation_id')}
+
+
+def full_reset(store, idempotency_key=None):
+    if idempotency_key is not None and (not isinstance(idempotency_key, str) or not _KEY.fullmatch(idempotency_key)):
+        raise ValueError('需要有效的 Idempotency-Key')
     if not _mutex.acquire(blocking=False):
+        current = state(store)
+        if (current.get('phase') in IN_PROGRESS or current.get('phase') == LOCKED
+                or (idempotency_key and current.get('idempotency_key') == idempotency_key)):
+            return _public(current)
         raise ValueError('订阅正在重置，请稍后查看结果')
     try:
         with store._local_lock:
             current = state(store)
+            if idempotency_key and current.get('idempotency_key') == idempotency_key and current.get('phase') == SUCCEEDED:
+                return _public(current)
             if current.get('phase') in IN_PROGRESS or current.get('phase') == LOCKED:
-                return _converge(store, current, old_secrets=set())
+                return _converge(store, current)
             local = store.local_node_settings()
             profiles = store.independent_profiles()
-            ikev2 = store.ikev2_settings()
-            old_secrets = _secrets_of(local, profiles, ikev2)
+            current = {
+                'phase': 'APPLYING', 'operation_id': secrets.token_hex(8),
+                'generation': int(current.get('generation', 0)) + 1, 'started': int(time.time()),
+                'revoked': sorted(_secrets_of(local, profiles)),
+            }
+            if idempotency_key:
+                current['idempotency_key'] = idempotency_key
             new_local = _rotated_local(local)
             new_profiles = {key: _rotated_profile(value) for key, value in profiles.items()}
-            new_ikev2 = dict(ikev2)
-            if ikev2.get('psk') or ikev2.get('enabled'):
-                new_ikev2 = store.ikev2.ensure_credentials(ikev2, rotate_psk=True)
-            current = {'phase': 'REVOKING', 'operation_id': secrets.token_hex(8),
-                       'generation': int(current.get('generation', 0)) + 1, 'started': int(time.time())}
-            # One transaction: old token and every old credential are revoked together.
+            # One transaction: the subscription token and the old node credentials are revoked together.
+            # IKEv2 is a separate VPN credential and stays as it is.
             with store.connect() as db:
                 db.execute('UPDATE settings SET value=? WHERE key=?', (secrets.token_urlsafe(32), 'token'))
                 db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
@@ -115,12 +130,9 @@ def full_reset(store):
                 if profiles:
                     db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
                                (store_key('CORE_PROFILES_KEY'), json.dumps(new_profiles)))
-                db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
-                           (store_key('IKEV2_KEY'), json.dumps(new_ikev2, ensure_ascii=False)))
-                current['phase'] = 'APPLYING'
                 _save(store, current, db)
             _audit(store, current, 'revoked')
-            return _converge(store, current, old_secrets)
+            return _converge(store, current)
     finally:
         _mutex.release()
 
@@ -139,9 +151,6 @@ def _apply_runtime(store):
     for profile_id, profile in profiles.items():
         if profile.get('enabled'):
             store._apply_independent_profile(profile_id, profile)
-    ikev2 = store.ikev2_settings()
-    if ikev2.get('enabled'):
-        store.ikev2.apply(ikev2)
 
 
 def _text(path):
@@ -177,14 +186,14 @@ def _verify(store, old_secrets):
             raise ValueError('内核配置中仍包含旧凭证')
 
 
-def _converge(store, current, old_secrets):
+def _converge(store, current):
     try:
         current['phase'] = 'APPLYING'
         _save(store, current)
         _apply_runtime(store)
         current['phase'] = 'VERIFYING'
         _save(store, current)
-        _verify(store, old_secrets)
+        _verify(store, set(current.get('revoked') or ()))
     except (OSError, ValueError, sqlite3.Error) as error:
         current.update(phase=LOCKED, error=type(error).__name__,
                        retries=int(current.get('retries', 0)) + 1)
@@ -195,7 +204,7 @@ def _converge(store, current, old_secrets):
     current.pop('error', None)
     _save(store, current)
     _audit(store, current, 'succeeded')
-    return {'ok': True, 'generation': current['generation'], 'operation_id': current['operation_id']}
+    return _public(current)
 
 
 def resume_pending(store):
@@ -204,6 +213,6 @@ def resume_pending(store):
         current = state(store)
         if current.get('phase') in IN_PROGRESS or current.get('phase') == LOCKED:
             try:
-                _converge(store, current, old_secrets=set())
+                _converge(store, current)
             except ValueError:
                 pass

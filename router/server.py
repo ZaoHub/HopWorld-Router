@@ -527,9 +527,9 @@ class Store:
         with self.connect() as db:
             db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (PUBLIC_SUBSCRIPTION_KEY, json.dumps(settings)))
 
-    def rotate(self):
+    def rotate(self, idempotency_key=None):
         from router.subscription_reset import full_reset
-        return full_reset(self)
+        return full_reset(self, idempotency_key)
 
     def local_node_settings(self):
         with self.connect() as db:
@@ -3495,7 +3495,10 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 elif path == '/api/delete':
                     if not store.delete(int(data['id'])): raise ValueError('订阅不存在')
                 elif path == '/api/rotate':
-                    store.rotate()
+                    keys = self.headers.get_all('Idempotency-Key') or []
+                    if len(keys) > 1 or (keys and not re.fullmatch(r'[!-~]{1,128}', keys[0])):
+                        raise ValueError('需要有效的 Idempotency-Key')
+                    store.rotate(keys[0] if keys else None)
                     return self.json(200, {'ok': True})
                 elif path == '/api/v1/relay':
                     return self.json(200, store.configure_relay(data))
