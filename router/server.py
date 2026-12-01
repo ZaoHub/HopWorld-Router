@@ -29,7 +29,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 from router.subscription import MAX_SUBSCRIPTION_BYTES, decode_subscription, encode_subscription, parse_subscription, upstream_node_id, vmess_fields
 from router.probe import HYSTERIA_SCHEMES, LIGHT_CLIENT_SCHEMES, TARGETS, TEST_URL, UnsupportedNode, outbound, probe, probe_light
 from router.local_proxy_discovery import discover
-from router import autostart, incremental_update, runtime_layout, system_update
+from router import autostart, incremental_update, runtime_layout, subscription_reset, system_update
 from router.database_backup import data_lock, snapshot
 from router.node_export import EXPORT_FORMATS, export_client_config
 from router.network_security import API as SECURITY_API, NetworkSecurity
@@ -214,7 +214,8 @@ class Store:
             ):
                 if column not in source_columns:
                     db.execute(f'ALTER TABLE sources ADD COLUMN {column} {definition}')
-            db.execute('INSERT OR IGNORE INTO settings VALUES (?, ?)', ('token', secrets.token_urlsafe(32)))
+            for key in ('token', 'local_export_token'):
+                db.execute('INSERT OR IGNORE INTO settings VALUES (?, ?)', (key, secrets.token_urlsafe(32)))
             if db.execute('SELECT 1 FROM settings WHERE key=?', (LOCAL_NODE_KEY,)).fetchone() is None:
                 initial = self.xray.default_settings(os.environ.get('HOPWORLD_PUBLIC_HOST', ''))
                 db.execute('INSERT INTO settings VALUES (?, ?)', (LOCAL_NODE_KEY, json.dumps(initial, ensure_ascii=False)))
@@ -514,9 +515,9 @@ class Store:
                 db.executemany('INSERT OR REPLACE INTO settings VALUES (?, ?)', rows)
         return {'name': current['name'], 'timezone': timezone, **prefs, **probe_settings}
 
-    def token(self):
+    def token(self, key='token'):
         with self.connect() as db:
-            return db.execute('SELECT value FROM settings WHERE key=?', ('token',)).fetchone()[0]
+            return db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()[0]
 
     def public_subscription_settings(self):
         with self.connect() as db:
@@ -528,8 +529,10 @@ class Store:
             db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (PUBLIC_SUBSCRIPTION_KEY, json.dumps(settings)))
 
     def rotate(self):
-        from router.subscription_reset import full_reset
-        return full_reset(self)
+        token = secrets.token_urlsafe(32)
+        with self.connect() as db:
+            db.execute('UPDATE settings SET value=? WHERE key=?', (token, 'token'))
+        return token
 
     def local_node_settings(self):
         with self.connect() as db:
@@ -556,14 +559,23 @@ class Store:
         except ValueError:
             return ''
 
+    def _legacy_links(self, settings, profiles):
+        if not settings.get('enabled') or profiles.get('xray-core', {}).get('enabled'):
+            return []
+        link = self.local_link(settings)
+        links = [link] if link else []
+        if link and 'sing-box' not in profiles and settings.get('legacy_singbox_enabled', True):
+            links.extend(self.singbox.links(settings))
+        if ('hysteria2' not in profiles and settings.get('native_hysteria_enabled') and self.xray.running()
+                and (native := self.hysteria.link(settings))):
+            links.append(native)
+        return links
+
     def local_links(self, settings=None):
         with self._local_lock:
             settings = settings or self.local_node_settings()
-            link = self.local_link(settings)
-            links = [link, *self.singbox.links(settings)] if link else []
-            if settings.get('native_hysteria_enabled') and self.xray.running() and (native := self.hysteria.link(settings)):
-                links.append(native)
             profiles = self.independent_profiles()
+            links = self._legacy_links(settings, profiles)
             for profile_id, profile in profiles.items():
                 if profile.get('enabled') and self._independent_links_available(profile):
                     links.extend(self.publisher_runtime(profile_id).links())
@@ -696,6 +708,8 @@ class Store:
             service = self.core_runtime(core_id)
             if not service:
                 raise ValueError('此内核没有已生成的配置')
+            if service is self.legacy_core(core_id) and subscription_reset.publishing_blocked(self):
+                raise ValueError('本地网络节点订阅已锁定')
             try:
                 fd = os.open(service.config_path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
                 with os.fdopen(fd, 'rb') as source:
@@ -1893,20 +1907,38 @@ class Store:
             published[identifier] = parts._replace(fragment=quote(title))
         return local, endpoints, {identifier: parts.geturl() for identifier, parts in published.items()}
 
+    def local_export(self, candidate):
+        with self._local_lock:
+            if not hmac.compare_digest(candidate.encode(), self.token('local_export_token').encode()):
+                return 404, 'Not found'
+            if subscription_reset.publishing_blocked(self):
+                return 503, 'Subscription reset in progress'
+            with self.connect() as db:
+                disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
+            links = self._legacy_links(self.local_node_settings(), self.independent_profiles())
+            links = [link for link in links if node_id(link) not in disabled]
+            return 200, encode_subscription(links) if links else ''
+
     def subscription(self):
-        try:
-            self.sync_public_endpoint(force=True)
-        except ValueError:
-            pass
-        with self.connect() as db:
-            upstreams = self._upstream_nodes(db)
-            disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
-        local, _, published = self._local_publication()
-        local_uris = set(local.values()) | set(published.values())
-        links = [link for identifier, (link, _) in upstreams.items() if identifier not in disabled and link not in local_uris]
-        links.extend(link for identifier, link in published.items() if identifier not in disabled)
-        links = list(dict.fromkeys(links))
-        return encode_subscription(links) if links else ''
+        with self._local_lock:
+            blocked = subscription_reset.publishing_blocked(self)
+            if not blocked:
+                try:
+                    self.sync_public_endpoint(force=True)
+                except ValueError:
+                    pass
+            with self.connect() as db:
+                upstreams = self._upstream_nodes(db)
+                disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
+            local, independent, published = self._local_publication()
+            local_uris = set(local.values()) | set(published.values())
+            # Imported copies can have a different display name but the same credentials.
+            if blocked:
+                disabled.update(upstream_node_id(link) for key, link in local.items() if key not in independent)
+            links = [link for identifier, (link, _) in upstreams.items() if identifier not in disabled and link not in local_uris]
+            links.extend(link for identifier, link in published.items()
+                         if identifier not in disabled and (not blocked or identifier in independent))
+            return encode_subscription(list(dict.fromkeys(links))) if links else ''
 
     def add_manual(self, content):
         if not isinstance(content, str): raise ValueError('节点内容无效')
@@ -1990,7 +2022,11 @@ class Store:
                 for identifier, (link, _) in entries.items() if identifier in selected}
 
     def node_link(self, identifier, *, local_only=False):
-        return self.node_probe_spec(identifier, local_only=local_only)[0]
+        with self._local_lock:
+            link, core_id = self.node_probe_spec(identifier, local_only=local_only)
+            if local_only and not core_id and subscription_reset.publishing_blocked(self):
+                raise ValueError('本地网络节点订阅已锁定')
+            return link
 
     def node_probe_spec(self, identifier, *, local_only=False):
         if not local_only:
@@ -2309,7 +2345,7 @@ class Store:
             self.xray.apply(settings)
             self._start_quic(settings)
             self.save_local_node_settings(settings)
-        view = self.xray.public_view(settings)
+        view = self._local_xray_view(settings)
         view['quic'] = self._legacy_singbox_view(settings)
         view['native_hysteria'] = self.hysteria.public_view(settings)
         if acme_enabled is not None or acme_email is not None or acme_challenge is not None:
@@ -2390,13 +2426,20 @@ class Store:
                 raise ValueError('未找到 sing-box，请在服务器安装已验证版本后重新检测')
             settings = self.local_node_settings()
             self._start_quic(settings)
-            view = self.xray.public_view(settings)
+            view = self._local_xray_view(settings)
             view['quic'] = self._legacy_singbox_view(settings)
             return view
 
-    def local_node_status(self):
-        settings = self.local_node_settings()
+    def _local_xray_view(self, settings):
         view = self.xray.public_view(settings)
+        if subscription_reset.publishing_blocked(self):
+            view['link'] = ''
+        return view
+
+    def local_node_status(self):
+        with self._local_lock:
+            settings = self.local_node_settings()
+            view = self._local_xray_view(settings)
         view['quic'] = self._legacy_singbox_view(settings)
         view['native_hysteria'] = self.hysteria.public_view(settings)
         view['independent_endpoints'] = list(self.independent_endpoints().values())
@@ -3115,6 +3158,9 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 except sqlite3.Error:
                     return self.json(503, {'status': 'unavailable'})
                 return self.reply(200, '{"status":"ok"}', headers={'X-HopWorld-Instance': instance})
+            if path.startswith('/s/local/'):
+                status, body = store.local_export(path.removeprefix('/s/local/'))
+                return self.reply(status, body, 'text/plain; charset=utf-8')
             if path.startswith('/s/'):
                 rest = path.removeprefix('/s/')
                 if '/' in rest:
@@ -3123,9 +3169,6 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     candidate, sub = rest, ''
                 if not hmac.compare_digest(candidate.encode(), store.token().encode()):
                     return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
-                from router.subscription_reset import publishing_blocked
-                if publishing_blocked(store):
-                    return self.reply(503, 'Subscription reset in progress', 'text/plain; charset=utf-8')
                 if sub == 'ikev2.mobileconfig':
                     try:
                         blob = build_mobileconfig(store.ikev2_settings(), store.ikev2.data_dir)
@@ -3161,6 +3204,19 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 except ValueError as exc:
                     return self.json(404, {'error': str(exc)})
                 return self.json(200, view) if view is not None else self.json(404, {'error': '请求不存在'})
+            if path == '/api/local-node/reset':
+                base = public_subscription.view()['base'] if public_subscription else ''
+                address = build_public_urls(store, subscription_base=base)['subscription_url']
+                base = address.rpartition('/s/')[0]
+                current = subscription_reset.state(store)
+                fields = ('phase', 'generation', 'operation_id', 'started', 'finished', 'retries')
+                view = {
+                    'task': {key: current[key] for key in fields if key in current},
+                    'name': store.local_node_settings().get('name') or DEFAULT_NODE_NAME,
+                }
+                if current.get('phase') == subscription_reset.SUCCEEDED:
+                    view['url'] = f"{base}/s/local/{store.token('local_export_token')}"
+                return self.json(200, view)
             if path == '/api/v1/system':
                 return self.json(200, system_info(store))
             if path == '/api/v1/cores/profile':
@@ -3494,6 +3550,11 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 elif path == '/api/refresh': store.refresh(int(data['id']))
                 elif path == '/api/delete':
                     if not store.delete(int(data['id'])): raise ValueError('订阅不存在')
+                elif path == '/api/local-node/reset':
+                    keys = self.headers.get_all('Idempotency-Key', [])
+                    if len(keys) != 1 or not re.fullmatch(r'[!-~]{1,128}', keys[0]):
+                        raise ValueError('需要有效的 Idempotency-Key')
+                    return self.json(200, subscription_reset.full_reset(store, keys[0]))
                 elif path == '/api/rotate':
                     store.rotate()
                     return self.json(200, {'ok': True})
@@ -3741,8 +3802,10 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 elif path == '/api/v1/updates/runtime':
                     action = data.get('action')
                     if action == 'migrate':
-                        incremental_update.start_migration()
-                        return self.json(202, {'ok': True, 'started': True})
+                        return self.json(200, {'ok': True, 'runtime': runtime_layout.migrate_from_seed(
+                            package_version=os.environ.get('HOPWORLD_PACKAGE_VERSION', ''),
+                            commit=os.environ.get('HOPWORLD_SOURCE_COMMIT', ''),
+                        )})
                     if action == 'channel':
                         return self.json(200, {'ok': True, 'runtime': runtime_layout.set_channel(data.get('channel'))})
                     if action == 'rollback':
@@ -3842,15 +3905,15 @@ def serve(data_dir, *, allow_restart=False):
                      args=(store.publisher_traffic, store.publisher_traffic_status, stopped, SAMPLE_SECONDS), daemon=True).start()
 
     def restore_background():
-        from router.subscription_reset import resume_pending
         try:
-            resume_pending(store)
+            with store._local_lock:
+                pending = subscription_reset.publishing_blocked(store)
+                if not pending:
+                    store.restore_local_node()
+            if pending:
+                subscription_reset.resume_pending(store)
         except (OSError, ValueError, sqlite3.Error) as exc:
-            print(f'订阅重置恢复未完成: {exc}', flush=True)
-        try:
-            store.restore_local_node()
-        except ValueError as exc:
-            print(f'本地网络节点未启动: {exc}', flush=True)
+            print(f'本地网络节点恢复未完成: {type(exc).__name__}', flush=True)
         store.restore_independent_cores()
         try:
             store.sync_public_endpoint()
