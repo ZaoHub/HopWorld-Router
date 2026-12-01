@@ -10,6 +10,10 @@
     public: ['公网接入', '管理公网订阅、节点端口与 VPS 反向隧道。',
       [['接入向导', 'v1-public-guide'], ['配置 VPS 中转', 'v1-relay-configure']]],
     traffic: ['流量监控', '实时流量、历史统计、按内核/协议/节点/端口多维度分析'],
+    'net-ip': ['虚拟 IP 管理', '地址池、租约、静态绑定与冲突'],
+    'net-egress': ['出口 IP 池', '出口节点、实测能力与故障原因'],
+    'net-policy': ['网络策略', '按设备发布路由策略与版本回滚'],
+    'net-identity': ['网络身份监控', '设备配对、地址证据与出口证据'],
     settings: ['系统设置', '平台运行、网络、权限、安全与维护等全局配置'],
     about: ['关于', '产品信息、版本与支持开发'],
   };
@@ -4617,6 +4621,7 @@
     }), ...(page === 'cores' ? coreHeadingButtons() : []));
     byId('v1-heading-actions').hidden = page === 'traffic';
     byId('v1-traffic-ranges').hidden = page !== 'traffic';
+    if (window.hopworldNet && page.startsWith('net-')) window.hopworldNet.show(page);
     if (page === 'traffic') renderTrafficDashboard(activeTraffic());
     else byId('v1-traffic-dates').close();
     if (page === 'traffic' || page === 'overview') scheduleTrafficPoll(0);

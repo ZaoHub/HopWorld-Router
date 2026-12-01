@@ -1085,3 +1085,9 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
   .v1-about-hero { align-items: center; }
   .v1-about-version-actions > :is(button, a) { min-height: 44px; }
 }
+.v1-net-note { margin: 0 0 12px; color: var(--v1-muted); line-height: 1.6; }
+.v1-net-form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; margin-top: 12px; }
+.v1-net-form label, .v1-net-check { display: grid; gap: 4px; font-size: 13px; }
+.v1-net-form .v1-net-wide, .v1-net-status { grid-column: 1 / -1; }
+.v1-net-status { min-height: 1.4em; color: var(--v1-muted); }
+.v1-net-status.is-error { color: var(--v1-danger, #f0a8a8); }
