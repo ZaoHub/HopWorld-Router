@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from router.server import Store
+from router.tuic_traffic import sample as sample_port_traffic
 
 
 class TrafficHistoryTests(unittest.TestCase):
@@ -129,8 +130,8 @@ class TrafficHistoryTests(unittest.TestCase):
 
         counters = {'8446': ('a', 10, 30), '9446': ('b', 0, 0)}
 
-        def read(config_path, action, port, scope, nonce):
-            self.assertEqual((action, scope), ('sample', 'dual'))
+        def read(config_path, action, port, scope, nonce, protos):
+            self.assertEqual((action, scope, protos), ('sample', 'dual', 'udp'))
             self.assertEqual(len(nonce), 24)
             epoch, up, down = counters[port]
             return json.dumps({'nftables': [
@@ -160,3 +161,20 @@ class TrafficHistoryTests(unittest.TestCase):
             result = sample(6)
             self.assertEqual(result['state'], 'unavailable')
             self.assertEqual(result['today']['total_bytes'], 105)
+
+    def test_shadowsocks_counts_tcp_and_udp_on_the_listen_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'shadowsocks-rust-independent.json'
+            path.write_text(json.dumps({'server': '127.0.0.1', 'server_port': 8389, 'mode': 'tcp_and_udp'}))
+
+            def read(config_path, action, port, scope, nonce, protos):
+                self.assertEqual((action, port, scope, protos), ('sample', '8389', 'loopback', 'both'))
+                self.assertEqual(len(nonce), 24)
+                epoch = 'a' * 24
+                return json.dumps({'nftables': [
+                    {'counter': {'name': f'up_{epoch}', 'bytes': 4}},
+                    {'counter': {'name': f'down_{epoch}', 'bytes': 9}},
+                ]})
+
+            with patch('router.tuic_traffic._run', side_effect=read):
+                self.assertEqual(sample_port_traffic(path), ('a' * 24, 4, 9))
