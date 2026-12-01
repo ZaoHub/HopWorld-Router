@@ -253,7 +253,7 @@ class IndependentCore(CoreProcess):
 
     def _stop_locked(self):
         super()._stop_locked()
-        if self.core_id == 'tuic-server':
+        if self.core_id in ('tuic-server', 'shadowsocks-rust'):
             tuic_traffic.remove(self.config_path)
         if self._stats_dir is not None:
             (Path(self._stats_dir.name) / 'stats.sock').unlink(missing_ok=True)
@@ -262,7 +262,7 @@ class IndependentCore(CoreProcess):
         with self._lock:
             if not self._alive_locked():
                 return None
-            if self.core_id == 'tuic-server':
+            if self.core_id in ('tuic-server', 'shadowsocks-rust'):
                 return tuic_traffic.sample(self.config_path)
             if self.core_id == 'xray-core' and self._stats_dir is not None:
                 counters = _inbound_bytes(_read_core_counters('/debug/vars', socket_path=self._stats_socket()), 'local-node-in')
