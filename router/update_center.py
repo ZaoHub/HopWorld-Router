@@ -145,7 +145,7 @@ class UpdateCenter:
                         key=f'core-release:{core_id}:{result["current"]}:{result["latest"]}')
         return result
 
-    def install_core(self, core_id, row, *, progress=None, automatic=False):
+    def install_core(self, core_id, row, *, progress=None, automatic=False, retain_previous=None):
         if core_id not in PUBLISHERS:
             raise ValueError('没有这个内核')
         current = row.get('version') if row and row['installed'] else None
@@ -180,7 +180,7 @@ class UpdateCenter:
                 raise ValueError(reason)
             installed = install_core(self.store.data_dir, core_id, progress=progress, current=current,
                                      finalize_lock=self.store._local_lock, check_finalize=install_allowed,
-                                     check_binary=check_binary)
+                                     check_binary=check_binary, retain_previous=retain_previous)
         except (ValueError, OSError) as exc:
             detail = str(exc) if isinstance(exc, ValueError) else '无法写入内核安装目录'
             self.record(core_id, 'failed', current=current, detail=detail,
