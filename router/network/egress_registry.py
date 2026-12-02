@@ -4,9 +4,10 @@ import json
 import re
 import time
 import uuid
+from datetime import timedelta
 
-from router.network.egress_probe import builtin, classify, local_addresses, resolve_public
-from router.network.errors import NetError, iso
+from router.network.egress_probe import builtin, checked_endpoint, classify, local_addresses
+from router.network.errors import NetError, iso, parse_iso
 from router.network.migrations import audit, immediate
 
 
@@ -14,11 +15,12 @@ KINDS = {'local_direct', 'remote_proxy', 'wireguard_peer', 'remote_gateway'}
 MODES = {'block', 'same_region', 'allow_other_region'}
 COUNTRY = re.compile(r'[A-Z]{2}')
 COOLDOWN_SECONDS = 60
+EVIDENCE_TTL = timedelta(minutes=3)
 
 
 def add_node(network, actor, payload):
     kind = payload.get('kind')
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise NetError('BAD_REQUEST', 'Egress kind is invalid', 400, False)
     country = _country(payload.get('country_code'))
     region = _label(payload.get('region', ''))
@@ -27,19 +29,28 @@ def add_node(network, actor, payload):
     if not isinstance(upstream, str) or len(upstream) > 200:
         raise NetError('BAD_REQUEST', 'Upstream reference is invalid', 400, False)
     capabilities = _capabilities(payload.get('capabilities'))
-    if kind != 'local_direct':
-        _require_upstream(network.store, upstream)
-    elif upstream:
+    if kind not in ('local_direct', 'wireguard_peer'):
+        checked_endpoint(network.store, upstream)
+    elif kind == 'local_direct' and upstream:
         raise NetError('BAD_REQUEST', 'Direct egress does not take an upstream reference', 400, False)
     now = network.now()
     node_id = str(uuid.uuid4())
     with immediate(network.store) as db:
+        if kind == 'wireguard_peer':
+            interface = db.execute("SELECT id FROM wg_interfaces WHERE id=? AND role='outbound_peer'", (upstream,)).fetchone()
+            if not interface:
+                raise NetError('UPSTREAM_UNSUPPORTED', 'A saved WireGuard outbound interface is required', 400)
+            if db.execute("SELECT 1 FROM net_egress_nodes WHERE kind='wireguard_peer' AND upstream_ref=?", (upstream,)).fetchone():
+                raise NetError('WG_PEER_CONFLICT', 'WireGuard outbound interface is already registered', 409)
+            capabilities = dict.fromkeys(capabilities, False)
         db.execute(
             'INSERT INTO net_egress_nodes(id, upstream_ref, kind, country_code, region, city, capabilities, '
             'status, credential_ref, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
             (node_id, upstream, kind, country, region, city, json.dumps(capabilities), 'unknown',
-             f'upstream:{upstream}' if upstream else '', iso(now)),
+             f'upstream:{upstream}' if upstream and kind != 'wireguard_peer' else '', iso(now)),
         )
+        if kind == 'wireguard_peer':
+            db.execute('UPDATE wg_peers SET upstream_id=? WHERE interface_id=?', (node_id, upstream))
         audit(db, now, actor, 'egress.add', node_id, {'kind': kind, 'country_code': country})
     return _views(network)['nodes']
 
@@ -59,7 +70,7 @@ def save_pool(network, actor, payload):
         raise NetError('BAD_REQUEST', 'Egress node list is invalid', 400, False)
     now = network.now()
     with immediate(network.store) as db:
-        nodes = _load_nodes(db)
+        nodes = _load_nodes(db, now)
         _check_members(nodes, node_ids, country, mode)
         pool_id = payload.get('id')
         if pool_id:
@@ -94,24 +105,43 @@ def probe(network, actor, node_id, device_id=None):
             if row is None:
                 raise NetError('NOT_FOUND', 'Egress node was not found', 404, False)
             node = dict(row)
+            if device_id:
+                from router.network.policy_engine import _active
+                _, rules = _active(db, device_id)
+                pool = db.execute('SELECT node_ids FROM net_egress_pools WHERE id=?',
+                                  (rules.get('egress_pool_id'),)).fetchone()
+                if (rules['route_mode'] != 'router_gateway' or pool is None
+                        or node_id not in json.loads(pool['node_ids']) or node['country_code'] != rules['country_code']):
+                    raise NetError('NOT_FOUND', 'Egress node was not found', 404, False)
+        if node['kind'] == 'wireguard_peer':
+            raise NetError('UPSTREAM_UNSUPPORTED', 'WireGuard routed egress verification is unavailable', 409)
         transport = network.probe_transport or builtin
         try:
-            raw = transport(network.store, node) if transport is builtin else transport(node)
+            raw = None
+            if transport is builtin and node['kind'] == 'remote_proxy':
+                raw = network.quality.egress_evidence(node['upstream_ref'])
+            if raw is None:
+                raw = transport(network.store, node) if transport is builtin else transport(node)
         except NetError:
             raise
         except (OSError, ValueError, TypeError):
             raw = {'tcp_ok': False, 'udp_ok': False, 'reason': 'probe_failed'}
         measured = classify(node, raw, local_addresses())
         now = network.now()
+        observed_at = raw.get('verified_at') or iso(now)
+        if measured['status'] == 'verified' and parse_iso(observed_at) <= now - EVIDENCE_TTL:
+            measured.update(status='unknown', tcp_ok=False, udp_ok=False, reason='stale_evidence')
+        measured['verified_at'] = observed_at if measured['status'] == 'verified' else None
         with immediate(network.store) as db:
-            db.execute(
-                'INSERT INTO net_egress_probes(id, node_id, ts, observed_ip, ip_family, geo_source, country_code, '
-                'tcp_ok, udp_ok, rtt_ms, loss, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                (str(uuid.uuid4()), node_id, iso(now), measured['observed_ip'], measured['ip_family'],
-                 measured['geo_source'], measured['country_code'], int(measured['tcp_ok']), int(measured['udp_ok']),
-                 measured['rtt_ms'], measured['loss'], measured['reason']),
-            )
-            db.execute('UPDATE net_egress_nodes SET status=? WHERE id=?', (measured['status'], node_id))
+            if device_id is None:
+                db.execute(
+                    'INSERT INTO net_egress_probes(id, node_id, ts, observed_ip, ip_family, geo_source, country_code, '
+                    'tcp_ok, udp_ok, rtt_ms, loss, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (str(uuid.uuid4()), node_id, observed_at, measured['observed_ip'], measured['ip_family'],
+                     measured['geo_source'], measured['country_code'], int(measured['tcp_ok']), int(measured['udp_ok']),
+                     measured['rtt_ms'], measured['loss'], measured['reason']),
+                )
+                db.execute('UPDATE net_egress_nodes SET status=? WHERE id=?', (measured['status'], node_id))
             audit(db, now, actor, 'egress.probe', node_id, {
                 'status': measured['status'], 'reason': measured['reason'], 'evidence': _evidence(measured),
             })
@@ -121,28 +151,36 @@ def probe(network, actor, node_id, device_id=None):
 
 
 def choose(network, pool, country, current_id, last_switch, require_udp, require_ipv6):
+    now = network.now()
     with immediate(network.store) as db:
-        nodes = _load_nodes(db)
-    return choose_nodes(nodes, pool, country, current_id, last_switch, network.now(), require_udp, require_ipv6)
+        nodes = _load_nodes(db, now)
+    return choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp, require_ipv6)
 
 
-def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp, require_ipv6):
+def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp, require_ipv6, *, pinned=False):
     raw_ids = pool['node_ids']
     if isinstance(raw_ids, str):
         raw_ids = json.loads(raw_ids)
-    members = [node for node in nodes if node['id'] in set(raw_ids)]
+    member_ids = set(raw_ids)
+    members = [node for node in nodes if node['id'] in member_ids]
     mode = pool['failure_mode']
+    if pool['country_code'] != country:
+        raise NetError('EGRESS_UNAVAILABLE', 'Selected pool does not match the requested country', 409, False)
     if mode != 'allow_other_region':
         members = [node for node in members if node['country_code'] == country]
     if any(node['kind'] != 'local_direct' for node in members):
         members = [node for node in members if node['kind'] != 'local_direct']
-    verified = [node for node in members if node['status'] == 'verified']
+    if current_id:
+        members = [node for node in members if node['kind'] != 'local_direct' or node['id'] == current_id]
+    verified = [node for node in members if node['status'] == 'verified' and node['kind'] != 'wireguard_peer']
     if require_udp:
         verified = [node for node in verified if node['udp_ok']]
     if require_ipv6:
         verified = [node for node in verified if node['ip_family'] == 'ipv6']
-    verified.sort(key=lambda node: node['id'])
-    if mode == 'block':
+    verified.sort(key=lambda node: (node['country_code'] != country, node['id']))
+    if pinned:
+        verified = [node for node in verified if node['id'] == current_id]
+    elif mode == 'block':
         verified = [node for node in verified if node['id'] == current_id] if current_id else verified[:1]
     if not verified:
         raise NetError('EGRESS_UNAVAILABLE', 'Selected region has no verified reachable egress', 409, True)
@@ -156,7 +194,7 @@ def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp
 
 def regions(network):
     with immediate(network.store) as db:
-        nodes = _load_nodes(db)
+        nodes = _load_nodes(db, network.now())
     grouped = {}
     for node in nodes:
         bucket = grouped.setdefault(node['country_code'], [])
@@ -186,12 +224,17 @@ def pools_for_device(network):
 def admin_view(network):
     view = _views(network)
     view['upstreams'] = _upstreams(network.store)
+    with network.store.connect() as db:
+        candidates = db.execute('''SELECT id,name FROM wg_interfaces WHERE role='outbound_peer'
+            AND id NOT IN (SELECT upstream_ref FROM net_egress_nodes WHERE kind='wireguard_peer') ORDER BY name''')
+        view['upstreams'].extend({'id': row['id'], 'title': row['name'], 'protocol': 'WireGuard',
+                                  'kind': 'wireguard_peer'} for row in candidates)
     return view
 
 
 def _views(network):
     with immediate(network.store) as db:
-        nodes = _load_nodes(db)
+        nodes = _load_nodes(db, network.now())
         pools = []
         for row in db.execute('SELECT * FROM net_egress_pools ORDER BY name'):
             item = dict(row)
@@ -200,13 +243,13 @@ def _views(network):
     return {'nodes': [_public_node(node) for node in nodes], 'pools': pools}
 
 
-def _load_nodes(db):
+def _load_nodes(db, now):
     nodes = []
     for row in db.execute('SELECT * FROM net_egress_nodes ORDER BY created_at'):
         node = dict(row)
         node['configured_capabilities'] = json.loads(node['capabilities'])
         probe = db.execute(
-            'SELECT * FROM net_egress_probes WHERE node_id=? ORDER BY ts DESC LIMIT 1', (node['id'],),
+            'SELECT * FROM net_egress_probes WHERE node_id=? ORDER BY rowid DESC LIMIT 1', (node['id'],),
         ).fetchone()
         if probe is not None:
             node.update({
@@ -218,9 +261,14 @@ def _load_nodes(db):
                 'reason': probe['reason'],
                 'probed_at': probe['ts'],
             })
+            if node['status'] == 'verified' and parse_iso(probe['ts']) <= now - EVIDENCE_TTL:
+                node.update(status='unknown', tcp_ok=False, udp_ok=False, reason='stale_evidence')
         else:
             node.update(observed_ip=None, ip_family=None, geo_source='', tcp_ok=False, udp_ok=False,
                         reason='', probed_at=None)
+        if node['kind'] == 'wireguard_peer':
+            node.update(status='unknown', observed_ip=None, ip_family=None, geo_source='', tcp_ok=False,
+                        udp_ok=False, reason='wireguard_routing_unavailable', probed_at=None)
         nodes.append(node)
     return nodes
 
@@ -259,22 +307,6 @@ def _check_members(nodes, node_ids, country, mode):
         for node_id in node_ids:
             if found[node_id]['country_code'] != country:
                 raise NetError('EGRESS_UNAVAILABLE', 'Pool members must stay in the pool country', 409, False)
-
-
-def _require_upstream(store, upstream):
-    if not upstream:
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream reference is missing', 400, False)
-    try:
-        link, _core = store.node_probe_spec(upstream)
-    except (TypeError, ValueError):
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream target is not available', 400, False) from None
-    from urllib.parse import urlsplit
-    parts = urlsplit(link)
-    if not parts.hostname or not parts.port:
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream endpoint is incomplete', 400, False)
-    addresses = resolve_public(parts.hostname, parts.port)
-    if any(address in local_addresses() for address in addresses):
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream target loops back to this router', 400, False)
 
 
 def _upstreams(store):

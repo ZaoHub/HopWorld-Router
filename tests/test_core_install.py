@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import io
 import json
@@ -11,9 +12,10 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 from urllib.request import Request
 
-from router.core_install import _Paused, _TUIC_DIGESTS, _asset, check_update, install_core, pause_download, uninstall_core
+from router.core_install import _Paused, _TUIC_DIGESTS, _asset, _extract, check_update, install_core, pause_download, uninstall_core
 from router.system_info import core_inventory
 from router.xray_service import XrayService
 
@@ -99,6 +101,32 @@ class CoreInstallTests(unittest.TestCase):
             ))}
             self.assertEqual(rows['xray-core']['path'], str(installed))
             self.assertEqual(rows['xray-core']['status'], 'stopped')
+
+    def test_expired_official_redirect_retries_with_same_package_digest(self):
+        blob = gzip.compress(b'test binary')
+        url = 'https://github.com/MetaCubeX/mihomo/releases/download/v1.0.0/mihomo.gz'
+        release = {'tag_name': 'v1.0.0', 'assets': [{
+            'name': _asset('mihomo', 'v1.0.0', 'Darwin', 'arm64')[0],
+            'digest': 'sha256:' + hashlib.sha256(blob).hexdigest(), 'browser_download_url': url,
+        }]}
+
+        def opener(request, timeout):
+            if 'api.github.com' in request.full_url:
+                return _Response(json.dumps(release).encode())
+            if request.full_url == url:
+                raise HTTPError(url, 618, 'expired', {}, None)
+            self.assertTrue(request.full_url.startswith(url + '?hw_retry='))
+            return _Response(blob, {'Content-Length': str(len(blob))})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = install_core(tmp, 'mihomo', opener=opener, system='Darwin', machine='arm64')
+            self.assertEqual(Path(installed['path']).read_bytes(), b'test binary')
+
+    def test_gzip_binary_is_read_with_a_separate_expansion_limit(self):
+        with patch('router.core_install.MAX_BINARY_BYTES', 10):
+            self.assertEqual(_extract(gzip.compress(b'a' * 10), 'gz', 'mihomo'), b'a' * 10)
+            with self.assertRaisesRegex(ValueError, '安装包过大'):
+                _extract(gzip.compress(b'a' * 11), 'gz', 'mihomo')
 
     def test_pause_keeps_partial_bytes_and_resume_continues(self):
         payload = b'#!/bin/sh\nprintf "ok\\n"\n'

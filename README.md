@@ -6,6 +6,8 @@ HopWorld Router 是独立于 [HopWorld macOS 应用](https://github.com/ZaoHub/H
 
 功能完成情况与限制见 [功能实现清单](docs/功能实现清单.md)。
 
+上游质量监测默认关闭。固定回显配置、后台入口和网关依赖见 [网络质量监测运维](docs/quality/operations.md)。
+
 旧版源码归档见 [V0](V0/README.md)（V1 开发前的基线 `e9f1d7a`）。 加密 DNS 配置、隔离出口实验与验收进度见 [V1 网络安全与验收](docs/V1网络安全与验收.md)。
 
 [查看 V1 放行端口表](#v1-部署端口与安全组) · [在线安装落地页](https://zaohub.github.io/HopWorld-Router/)
@@ -281,6 +283,50 @@ rsync -a --exclude .venv --exclude data --exclude __pycache__ ./ root@服务器:
 ```
 
 公网地址已知时，可在 `/etc/hopworld-router.env` 加一行 `HOPWORLD_PUBLIC_HOST=你的域名或公网IP`，然后重启服务。管理页里仍可修改。
+
+### 内核管理与组件 API（HW-COMP-1）
+
+「内核管理」默认显示组件目录，可按类别、协议、场景、安装状态、适配状态和平台筛选。各组件提供功能介绍、协议与能力、安装配置、运行监控及日志。旧运维表和批量操作可在目录下方展开。K1～K6 继续使用既有发布配置、进程、端口、证书和订阅。K7 的数据面由 HW-WG-1 提供。OpenVPN、strongSwan、SoftEther VPN、ocserv、EasyTier、Nebula 和 ZeroTier 为目录条目，显示各自的依赖和限制。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /api/v1/components` | 目录及当前宿主机统计，参数为 `category`、`q`、`state`、`adapter_status`、`platform`、`offset`、`limit` |
+| `GET /api/v1/components/{id}` | Manifest、实测运行态和适配证据 |
+| `GET /api/v1/components/{id}/{capabilities,requirements,instances,metrics,logs}` | 分别读取能力、依赖预检、实例、监控和日志。日志支持 `source`、`level`、`offset` 和 `limit` |
+| `POST /api/v1/components/{id}/configs/validate` | 校验 `profile` 和可选 `instance`，返回应用阶段需要检查的事项 |
+| `POST /api/v1/components/{id}/configs/apply` | 应用配置并启动，受旧发布端口、证书、上游和版本检查约束 |
+| `POST /api/v1/components/{id}/jobs` | 创建任务，操作包括 `install`、`upgrade`、`start`、`stop`、`restart`、`backup`、`uninstall`、`rollback` |
+| `GET /api/v1/component-jobs/{job_id}` | 读取持久化的任务进度、结果和回滚引用 |
+| `POST /api/v1/component-jobs/{job_id}/cancel` | 在安装任务写入前请求取消，任务状态通过 GET 读取 |
+
+接口使用管理员会话或现有管理员 Basic 认证。POST 要求同源 `Origin`。创建任务和应用配置要求 `confirm: true` 与唯一的 `request_id`，相同管理员重试相同请求会读回原任务。同一组件一次执行一个任务。安装回滚使用对应任务的 `rollback_ref` 作为 `revision_id`，校验当前文件及备份摘要后恢复。进程日志保留安全的级别与诊断，任务日志带操作者、请求编号和结果。
+
+未适配组件的运行状态以 `unknown` 和 `null` 表示，运行数据包含探测时间和来源。K7 响应摘录如下。
+
+```json
+{"component_id":"K7","adapter_status":"adapter_in_progress","runtime":{"installed":null,"installed_version":null,"service_state":"unknown","latest_probe_at":null}}
+```
+
+组件接口错误使用 `code` 和 `error`，异步任务在 `result` 中返回 `code` 和 `message`。常见代码包括 `COMPONENT_UNKNOWN`、`ADAPTER_UNAVAILABLE`、`HOST_UNSUPPORTED`、`PRIVILEGE_REQUIRED`、`DEPENDENCY_MISSING`、`PORT_CONFLICT`、`CONFIG_INVALID`、`NETWORK_CHANGE_RISK`、`INSTALL_FAILED`、`ROLLBACK_FAILED`、`INVALID_REQUEST`、`CONFIRMATION_REQUIRED`、`REQUEST_CONFLICT`、`JOB_UNKNOWN`、`JOB_BUSY`、`JOB_UNAVAILABLE`、`CANCEL_UNAVAILABLE`、`INTERRUPTED`、`OPERATION_FAILED`、`STORAGE_UNAVAILABLE` 和 `NOT_FOUND`。认证和同源检查沿用现有后台响应。
+
+SQLite 迁移标记为 `HW-COMP-1` revision 1，在既有库旁保留私有快照 `router.db-before-hw-comp-1.db`，启动时校验快照完整性。退回旧版代码通常可以沿用原库。需要回到迁移前数据库时，先停服并备份现在的库，因为快照不含迁移后新增的配置和任务。数据目录按实际部署设置。
+
+```sh
+python3 -m router.database_backup /path/to/data/router.db-before-hw-comp-1.db
+python3 -m router.database_backup /path/to/data/router.db-before-hw-comp-1.db --data-dir /path/to/data --apply
+```
+
+新增组件时在 `router/components/catalog.json` 登记 Manifest。受管组件可通过 `adapter_module` 显式引用 `router/components/adapters/` 下的本地模块，该模块实现 `create_adapter(store, manifest)`。启动时校验唯一 ID、简介字数、能力字段和官方链接。目录及详情页从 API 读取定义。
+
+K7 WireGuard 使用独立接口、现有 HW-NET-1 租约和单独的密钥引用。后台从「内核管理 → WireGuard → 接入与上游」进入。默认仅提供管理功能，显式启用 Linux 专用网络命名空间后可验证双后端的隧道与握手。部署条件、API 和当前验收范围见 [HW-WG-1](docs/wireguard/e2e-report.md)。
+
+
+```sh
+python3 -m unittest discover -s tests -p 'test_components.py'
+HOPWORLD_TEST_COMPONENT_JOBS=1 HOPWORLD_TEST_DUAL_STACK=1 PYTHONPATH=. python3 tests/e2e_independent_cores.py
+```
+
+2026-12-02 在 macOS ARM64 使用官方发行二进制验证 K1 sing-box 1.14.7、K2 Xray 26.11.9、K3 mihomo 1.19.34、K4 Hysteria 2.14.0、K5 shadowsocks-rust 1.25.0、K6 TUIC Server 1.0.0。六个组件均通过任务启动和停止、IPv4/IPv6 回环认证 TCP/UDP 往返，以及独立进程和订阅兼容测试。TUIC Server 1.0.0 另通过真实发行包的任务安装与校验回滚。Chrome 在 1440 px、390 px 验证了目录、搜索和详情交互。Linux、外网真实链路、多组件路由互操作及 K7 VPN 接入仍待验收。
 
 ### 打开管理页
 

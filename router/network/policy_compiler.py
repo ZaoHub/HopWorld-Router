@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from router.network.errors import NetError
 from router.network.leak_guard import check
@@ -15,10 +16,7 @@ def recover(directory):
     candidate = directory / 'candidate.json'
     if not directory.exists():
         return
-    if not active.exists() and candidate.exists():
-        os.replace(candidate, active)
-    elif candidate.exists():
-        candidate.unlink()
+    candidate.unlink(missing_ok=True)
     if not active.exists() and previous.exists():
         os.replace(previous, active)
 
@@ -36,18 +34,27 @@ def validate(document):
 def commit(directory, document):
     validate(document)
     directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     raw = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2).encode()
     active = directory / 'active.json'
-    candidate = directory / 'candidate.json'
-    previous = directory / 'previous.json'
-    if active.is_file() and active.read_bytes() == raw:
-        return active
-    candidate.write_bytes(raw)
-    os.chmod(candidate, 0o600)
-    if active.is_file():
-        previous.write_bytes(active.read_bytes())
-        os.chmod(previous, 0o600)
-    os.replace(candidate, active)
-    os.chmod(active, 0o600)
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if active.is_file():
+            current = active.read_bytes()
+            if current == raw:
+                return active
+            _replace(directory / 'previous.json', current)
+        _replace(active, raw)
+    except OSError:
+        raise NetError('CONFIG_APPLY_FAILED', 'Policy snapshot could not be written', 409, True) from None
     return active
+
+
+def _replace(path, data):
+    with NamedTemporaryFile(dir=path.parent, prefix='.policy-', delete=False) as candidate:
+        try:
+            candidate.write(data)
+            candidate.flush()
+            os.fsync(candidate.fileno())
+            os.replace(candidate.name, path)
+        finally:
+            Path(candidate.name).unlink(missing_ok=True)

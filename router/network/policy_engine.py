@@ -4,7 +4,7 @@ from datetime import timedelta
 import hashlib
 import json
 
-from router.network.egress_registry import choose_nodes
+from router.network.egress_registry import _load_nodes, choose_nodes
 from router.network.errors import NetError, iso, parse_iso
 from router.network.identity import missing_features, required_features
 from router.network import ipam
@@ -19,10 +19,10 @@ FALLBACKS = set(RANKS)
 
 def publish(network, device_id):
     with immediate(network.store) as db:
-        ipam.sweep(db, network.now())
-        document = _document(db, _load(db, device_id), network.now())
-        policy_compiler.validate(document)
-    policy_compiler.commit(network.directory, document)
+        now = network.now()
+        ipam.sweep(db, now)
+        document = _document(db, _load(db, device_id), now)
+        policy_compiler.commit(network.directory, document)
     return document
 
 
@@ -43,18 +43,20 @@ def select(network, device, body, actor):
         ipam.sweep(db, now)
         full = _load(db, device['id'])
         row, rules = _active(db, device['id'])
-        if 'expected_revision' in body and body['expected_revision'] != row['revision']:
-            raise NetError('POLICY_STALE', 'Policy revision is stale', 409, False)
+        if 'expected_revision' in body:
+            revision = body['expected_revision']
+            if type(revision) is not int:
+                raise NetError('BAD_REQUEST', 'Expected revision is invalid', 400, False)
+            if revision != row['revision']:
+                raise NetError('POLICY_STALE', 'Policy revision is stale', 409, False)
         updated = _apply_rules(db, full, rules, body, now)
         if updated is rules:
             document = _document(db, full, now)
-            policy_compiler.validate(document)
         else:
             updated = dict(updated)
             updated['issued_at'] = iso(now)
             updated['expires_at'] = iso(now + timedelta(hours=24))
-            document = _assemble(db, full, updated, row['revision'] + 1)
-            policy_compiler.validate(document)
+            document = _assemble(db, full, updated, row['revision'] + 1, now)
             _replace(db, row, updated, now)
             audit(db, now, actor, 'policy.select', device['id'], {
                 'revision': row['revision'] + 1,
@@ -62,9 +64,7 @@ def select(network, device, body, actor):
                 'country_code': updated['country_code'],
                 'selected_egress_id': updated['node_id'],
             })
-    policy_compiler.commit(network.directory, document)
-    from router.network.dataplane_adapter import apply
-    apply(document, enable=False)
+        policy_compiler.commit(network.directory, document)
     return document
 
 
@@ -84,25 +84,23 @@ def rollback(network, device_id, actor):
         restored['issued_at'] = iso(now)
         restored['expires_at'] = iso(now + timedelta(hours=24))
         full = _load(db, device_id)
-        if restored['route_mode'] == 'router_gateway':
-            _pin_previous(db, full, restored, now)
-        document = _assemble(db, full, restored, current['revision'] + 1)
-        policy_compiler.validate(document)
+        document = _assemble(db, full, restored, current['revision'] + 1, now)
         _replace(db, current, restored, now)
         audit(db, now, actor, 'policy.rollback', device_id, {'revision': current['revision'] + 1})
-    policy_compiler.commit(network.directory, document)
+        policy_compiler.commit(network.directory, document)
     return document
 
 
 def admin_view(network):
     with immediate(network.store) as db:
-        ipam.sweep(db, network.now())
+        now = network.now()
+        ipam.sweep(db, now)
         devices = []
         for row in db.execute('SELECT * FROM net_devices ORDER BY created_at'):
             device = _load(db, row['id'])
             item = _monitor_row(db, device)
             try:
-                item['policy'] = _document(db, device, network.now())
+                item['policy'] = _document(db, device, now)
                 item['error'] = None
             except NetError as exc:
                 item['policy'] = None
@@ -117,10 +115,10 @@ def monitor(network):
 
 def _apply_rules(db, device, rules, body, now):
     route_mode = body.get('route_mode', rules['route_mode'])
-    if route_mode not in MODES:
+    if not isinstance(route_mode, str) or route_mode not in MODES:
         raise NetError('BAD_REQUEST', 'route_mode is invalid', 400, False)
     fallback = body.get('fallback', rules['fallback'])
-    if fallback not in FALLBACKS:
+    if not isinstance(fallback, str) or fallback not in FALLBACKS:
         raise NetError('BAD_REQUEST', 'fallback is invalid', 400, False)
     country = body['country_code'] if 'country_code' in body else rules['country_code']
     pool_id = body['egress_pool_id'] if 'egress_pool_id' in body else rules['egress_pool_id']
@@ -142,15 +140,22 @@ def _apply_rules(db, device, rules, body, now):
         raise NetError('CONFIG_APPLY_FAILED', 'Cross-region failover is not authorized', 409, False)
     if missing_features(device, route_mode):
         raise NetError('CAPABILITY_UNSUPPORTED', 'Client is missing required features', 409, False)
-    last = parse_iso(rules['last_switch_at']) if rules.get('last_switch_at') else None
+    same_selection = (rules['route_mode'] == 'router_gateway' and country == rules['country_code']
+                      and pool_id == rules['egress_pool_id'])
+    current_id = rules.get('node_id') if same_selection else None
+    last = parse_iso(rules['last_switch_at']) if same_selection and rules.get('last_switch_at') else None
+    for flag in ('require_udp', 'require_ipv6'):
+        updated[flag] = body.get(flag, rules.get(flag, False))
     chosen = choose_nodes(
-        _nodes(db), {**pool, 'failure_mode': fallback}, country, rules.get('node_id'), last, now,
-        body.get('require_udp', False), body.get('require_ipv6', False),
+        _load_nodes(db, now), {**pool, 'failure_mode': fallback}, country, current_id, last, now,
+        updated['require_udp'], updated['require_ipv6'],
     )
     updated['country_code'] = country
     updated['egress_pool_id'] = pool['id']
     updated['node_id'] = chosen['id']
     updated['allow_other_region'] = fallback == 'allow_other_region'
+    if updated['allow_other_region'] and not same_selection and body.get('fallback') != fallback:
+        raise NetError('CONFIG_APPLY_FAILED', 'Cross-region failover must be requested explicitly', 409, False)
     if chosen['id'] != rules.get('node_id'):
         updated['last_switch_at'] = iso(now)
     return _unchanged(rules, updated)
@@ -158,36 +163,38 @@ def _apply_rules(db, device, rules, body, now):
 
 def _unchanged(rules, updated):
     keys = ('route_mode', 'country_code', 'egress_pool_id', 'node_id', 'fallback', 'last_switch_at', 'allow_other_region')
-    if all(updated.get(key) == rules.get(key) for key in keys):
+    capability_flags = ('require_udp', 'require_ipv6')
+    if (all(updated.get(key) == rules.get(key) for key in keys)
+            and all(updated.get(flag, False) == rules.get(flag, False) for flag in capability_flags)):
         return rules
     return updated
 
 
-def _pin_previous(db, device, rules, now):
+def _selected_node(db, rules, now):
     pool = _pool(db, rules.get('egress_pool_id'))
-    last = parse_iso(rules['last_switch_at']) if rules.get('last_switch_at') else None
-    choose_nodes(
-        _nodes(db), {**pool, 'failure_mode': 'block'}, rules.get('country_code'), rules.get('node_id'),
-        last, now, False, False,
+    if RANKS[rules['fallback']] > RANKS[pool['failure_mode']]:
+        raise NetError('EGRESS_UNAVAILABLE', 'Selected pool no longer authorizes the policy fallback mode', 409, True)
+    return choose_nodes(
+        _load_nodes(db, now), {**pool, 'failure_mode': rules['fallback']}, rules.get('country_code'),
+        rules.get('node_id'), None, now, rules.get('require_udp', False), rules.get('require_ipv6', False), pinned=True,
     )
-    if missing_features(device, 'router_gateway'):
-        raise NetError('CAPABILITY_UNSUPPORTED', 'Client is missing required features', 409, False)
 
 
 def _document(db, device, now):
     row, rules = _active(db, device['id'])
-    del now
-    return _assemble(db, device, rules, row['revision'])
+    return _assemble(db, device, rules, row['revision'], now)
 
 
-def _assemble(db, device, rules, revision):
+def _assemble(db, device, rules, revision, now):
     route_mode = rules['route_mode']
     leases = _leases(db, device['id'])
     v4 = next((item for item in leases if ':' not in item['address']), None)
-    v6 = next((item for item in leases if ':' in item['address']), None)
+    v6 = next((item for item in leases if ':' in item['address']
+               and (v4 is None or item['network_id'] == v4['network_id'])), None)
     if route_mode == 'router_gateway':
         if missing_features(device, route_mode):
             raise NetError('CAPABILITY_UNSUPPORTED', 'Client is missing required features', 409, False)
+        _selected_node(db, rules, now)
         parent = _gateway_network(db, v4 or v6)
         if parent is None or not parent['gateway4']:
             raise NetError('DNS_GUARD_FAILED', 'Gateway DNS resolver is missing', 409, False)
@@ -204,7 +211,7 @@ def _assemble(db, device, rules, revision):
         dns = {'mode': 'tunnel_only', 'resolvers': [parent['gateway4']], 'block_outside_tunnel': True}
         security = {
             'kill_switch': True,
-            'block_ipv6_if_unsupported': not _ipv6_verified(db, rules.get('node_id')),
+            'block_ipv6_if_unsupported': True,
             'allow_direct_fallback': False,
         }
         required = required_features(device, route_mode)
@@ -248,13 +255,8 @@ def _monitor_row(db, device):
     else:
         address_evidence = '未知'
     _row, rules = _active(db, device['id'])
-    node = _node(db, rules.get('node_id')) if rules.get('node_id') else None
-    if node and node['status'] == 'verified':
-        egress = {'observed_ip': node['observed_ip'], 'country_code': node['country_code'], 'evidence': '实测'}
-    elif rules.get('country_code'):
-        egress = {'observed_ip': None, 'country_code': rules.get('country_code'), 'evidence': '配置'}
-    else:
-        egress = {'observed_ip': None, 'country_code': None, 'evidence': '未知'}
+    country = rules.get('country_code')
+    egress = {'observed_ip': None, 'country_code': country, 'evidence': '配置' if country else '未知'}
     return {
         'id': device['id'],
         'name': device['name'],
@@ -328,18 +330,3 @@ def _pool(db, pool_id):
     pool = dict(row)
     pool['node_ids'] = json.loads(pool['node_ids'])
     return pool
-
-
-def _nodes(db):
-    from router.network.egress_registry import _load_nodes
-    return _load_nodes(db)
-
-
-def _node(db, node_id):
-    nodes = [node for node in _nodes(db) if node['id'] == node_id]
-    return nodes[0] if nodes else None
-
-
-def _ipv6_verified(db, node_id):
-    node = _node(db, node_id) if node_id else None
-    return bool(node and node['status'] == 'verified' and node['ip_family'] == 'ipv6')

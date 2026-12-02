@@ -9,7 +9,7 @@ import time
 import uuid
 
 from router.network.errors import NetError, PAIRING_MESSAGE, iso
-from router.network.identity import hash_token, negotiate, new_token
+from router.network.identity import TOKEN_TTL, hash_token, negotiate, new_token
 from router.network.migrations import audit, immediate, pepper
 
 
@@ -54,13 +54,17 @@ def enroll(network, payload, remote):
     public_key = payload.get('public_key')
     if not isinstance(public_key, str) or not 8 <= len(public_key) <= 1024 or 'PRIVATE' in public_key.upper():
         raise NetError('CAPABILITY_UNSUPPORTED', 'Device public key is invalid', 409, False)
+    capabilities = payload.get('capabilities', payload)
+    if not isinstance(capabilities, dict):
+        raise NetError('BAD_REQUEST', 'Device capabilities are invalid', 400, False)
     platform, kind, features = negotiate(
-        payload.get('platform'), payload.get('features'), payload.get('mdm', False),
+        capabilities.get('platform'), capabilities.get('features'), payload.get('mdm', False),
     )
-    text_field = _short_text(payload.get('os_version', ''), 'os_version')
-    app_version = _short_text(payload.get('app_version', ''), 'app_version')
+    text_field = _short_text(capabilities.get('os_version', ''), 'os_version')
+    app_version = _short_text(capabilities.get('app_version', ''), 'app_version')
     now = network.now()
     token = new_token()
+    token_expires_at = iso(now + timedelta(seconds=TOKEN_TTL))
     device_id = str(uuid.uuid4())
     policy_id = str(uuid.uuid4())
     with immediate(network.store) as db:
@@ -92,7 +96,7 @@ def enroll(network, payload, remote):
             'credential_version, status, assignment_kind, token_hash, token_expires_at, last_seen_at, created_at) '
             'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             (device_id, name.strip(), platform, text_field, app_version, public_key, json.dumps(features),
-             1, 'active', kind, hash_token(token), iso(now + timedelta(seconds=12 * 3600)), iso(now), iso(now)),
+             1, 'active', kind, hash_token(token), token_expires_at, iso(now), iso(now)),
         )
         db.execute(
             'INSERT INTO net_route_policies(id, scope, subject_id, revision, rules_json, status, updated_at) '
@@ -107,14 +111,14 @@ def enroll(network, payload, remote):
     with network.lock:
         network.pairing_failures.pop(remote, None)
     from router.network.policy_engine import publish
-    device = {
-        'id': device_id, 'assignment_kind': kind, 'features': features, 'status': 'active',
-    }
     policy = publish(network, device_id)
     return {
         'device_id': device_id,
+        'access_token': token,
+        'expires_at': token_expires_at,
+        'allowed_modes': ['client_direct'],
         'token': token,
-        'token_expires_at': iso(now + timedelta(seconds=12 * 3600)),
+        'token_expires_at': token_expires_at,
         'assignment_kind': kind,
         'features': features,
         'policy': policy,
@@ -145,6 +149,7 @@ def revoke(network, device_id, actor):
         if row is None:
             raise NetError('NOT_FOUND', 'Device was not found', 404, False)
         if row['status'] == 'active':
+            network.wireguard.revoke_bound(db, device_id=device_id, actor=actor)
             db.execute("UPDATE net_devices SET status='revoked' WHERE id=?", (device_id,))
             from router.network import ipam
             ipam.release_device(db, device_id, now)

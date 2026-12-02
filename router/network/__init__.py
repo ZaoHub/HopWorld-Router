@@ -6,6 +6,9 @@ import threading
 from router.network.errors import utcnow
 from router.network.migrations import migrate
 from router.network.policy_compiler import recover
+from router.network.quality import Quality
+from router.network.wireguard.migrations import migrate as migrate_wireguard
+from router.network.wireguard.service import WireGuard
 
 
 class Network:
@@ -18,6 +21,10 @@ class Network:
         self.probe_next = {}
         self.probe_slots = threading.BoundedSemaphore(2)
         migrate(store)
+        self.quality = Quality(self)
+        migrate_wireguard(store)
+        self.wireguard = WireGuard(self)
+        self.wireguard.recover()
         recover(self.directory)
 
     @property

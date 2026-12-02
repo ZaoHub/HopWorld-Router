@@ -616,7 +616,7 @@ async function saveTrackingChannel(channel) {
   trackingChannelRevision++;
   renderRuntimeUpdate(result.runtime, {replaceChannelDraft: true});
   $('#v1-update-apply-files').hidden = true;
-  $('#v1-update-diff').hidden = true;
+  if (!fileUpdatePending) $('#v1-update-diff').close();
 }
 function renderRuntimeUpdate(runtime, {replaceChannelDraft = false} = {}) {
   if (!runtime) return;
@@ -822,59 +822,124 @@ $('#system-update-apply').addEventListener('click', () => {
   else void applySystemUpdate();
 });
 $('#v1-settings-check-update').addEventListener('click', requestSystemUpdateCheck);
+const fileUpdateDialog = $('#v1-update-diff');
+const fileUpdateButton = $('#v1-update-check-files');
+const fileUpdateApply = $('#v1-update-apply-files');
+const fileUpdateStatus = $('#v1-update-files-status');
+const fileUpdateProgress = $('#v1-update-files-progress');
+let fileUpdatePending = false;
+let fileUpdateTarget = '';
+const fileUpdateSessionKey = 'hopworld.file-update';
+
 async function requestFileUpdateCheck() {
-  const status = $('#v1-update-files-status');
-  const diff = $('#v1-update-diff');
+  if (!fileUpdateDialog.open) fileUpdateDialog.showModal();
+  if (fileUpdatePending) return;
   const list = $('#v1-update-diff-list');
-  const button = $('#v1-update-check-files');
-  const apply = $('#v1-update-apply-files');
-  button.disabled = true;
-  if (apply) apply.hidden = true;
-  status.textContent = '正在检查 GitHub main 文件差异…';
-  diff.hidden = false;
+  const commits = $('#v1-update-file-commits');
+  fileUpdateButton.disabled = true;
+  fileUpdateApply.hidden = true;
+  fileUpdateTarget = '';
+  fileUpdateProgress.hidden = true;
+  list.hidden = true;
+  list.replaceChildren();
+  commits.hidden = true;
+  fileUpdateStatus.textContent = '正在检查 GitHub main 文件差异…';
   const channelRevision = trackingChannelRevision;
   try {
     const result = await call('/api/v1/updates/runtime', {action: 'check-files'});
     if (channelRevision !== trackingChannelRevision) return;
     const incremental = result.incremental || {};
-    const files = Array.isArray(incremental.changed_files) ? incremental.changed_files : [];
-    list.replaceChildren(...files.map(name => {
+    const operations = {add: '新增', modify: '修改', delete: '删除', rename: '重命名'};
+    const files = incremental.changes || (incremental.changed_files || []).map(path => ({path}));
+    list.replaceChildren(...files.map(file => {
       const item = document.createElement('li');
-      item.textContent = name;
+      const path = file.from ? file.from + ' → ' + file.path : file.path;
+      item.textContent = operations[file.op] ? operations[file.op] + ' · ' + path : path;
       return item;
     }));
-    status.textContent = incremental.error || incremental.note
-      || (files.length ? `发现 ${files.length} 个可增量文件` : '没有可增量的文件变更');
-    if (apply) apply.hidden = !incremental.apply_ready;
+    list.hidden = !files.length;
+    commits.hidden = !incremental.target_commit;
+    commits.textContent = '当前 ' + (incremental.baseline_commit || '未知').slice(0, 7)
+      + ' → GitHub main ' + (incremental.target_commit || '').slice(0, 7)
+      + (files.length ? ' · ' + files.length + ' 个文件' : '');
+    fileUpdateStatus.textContent = incremental.error || incremental.note || '没有可增量的文件变更';
+    fileUpdateTarget = incremental.target_commit || '';
+    fileUpdateApply.hidden = !incremental.apply_ready || !fileUpdateTarget;
   } catch (error) {
-    list.replaceChildren();
-    status.textContent = error.message;
-    if (apply) apply.hidden = true;
+    fileUpdateStatus.textContent = error.message;
   } finally {
-    button.disabled = false;
+    fileUpdateButton.disabled = false;
   }
 }
-async function requestFileUpdateApply() {
-  if (!confirm('将应用已签名的 main 运行时产物并重启服务，现有连接可能短暂中断。继续吗？')) return;
-  const status = $('#v1-update-files-status');
-  const apply = $('#v1-update-apply-files');
-  apply.disabled = true;
-  status.textContent = '正在排队应用增量更新…';
+
+async function waitForFileUpdate({commit, previousJob, deadline}) {
+  while (Date.now() < deadline) {
+    let runtime;
+    try {
+      runtime = await call('/api/v1/updates/runtime');
+    } catch {
+      fileUpdateStatus.textContent = '正在等待 Router 重启并重新连接…';
+    }
+    const job = runtime?.file_update;
+    if (job?.id && job.id !== previousJob) {
+      if (job.state === 'failed') throw new Error('文件更新失败，请查看服务器的更新服务日志后重试。');
+      if (job.state === 'complete') {
+        if (runtime.running_commit !== commit) throw new Error('运行版本与预览不一致，请重新检查文件。');
+        return runtime;
+      }
+      fileUpdateProgress.removeAttribute('value');
+      fileUpdateStatus.textContent = '正在下载、校验和应用签名文件，随后会重启 Router…';
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  throw new Error('等待更新结果超时，请重新检查运行版本。');
+}
+
+async function runFileUpdate(pending) {
+  if (fileUpdatePending) return;
+  fileUpdatePending = true;
+  fileUpdateApply.disabled = true;
+  fileUpdateButton.textContent = '查看更新进度';
+  fileUpdateProgress.value = 0;
+  fileUpdateProgress.hidden = false;
+  if (!fileUpdateDialog.open) fileUpdateDialog.showModal();
   try {
-    const result = await call('/api/v1/updates/runtime', {action: 'apply-files'});
-    status.textContent = result.started
-      ? `已开始应用 ${String(result.queued || '').slice(0, 7)}，请稍后刷新页面`
-      : `已排队 ${String(result.queued || '').slice(0, 7)}`;
-    note('增量更新已开始');
+    if (!pending.deadline) {
+      fileUpdateStatus.textContent = '正在提交文件更新…';
+      const result = await call('/api/v1/updates/runtime', {action: 'apply-files', target_commit: pending.commit});
+      pending = {commit: pending.commit, previousJob: result.previous_job, deadline: Date.now() + updateWaitLimit};
+      // Router sessions are process-local, so the tab must resume after re-authentication.
+      try { sessionStorage.setItem(fileUpdateSessionKey, JSON.stringify(pending)); } catch {}
+    }
+    fileUpdateStatus.textContent = '已提交，正在等待更新服务启动…';
+    const runtime = await waitForFileUpdate(pending);
+    fileUpdateProgress.value = 100;
+    fileUpdateApply.hidden = true;
+    fileUpdateStatus.textContent = '文件已更新，Router 已恢复。刷新页面可加载新版界面。';
+    renderRuntimeUpdate(runtime);
+    note('文件更新完成');
   } catch (error) {
-    status.textContent = error.message;
+    fileUpdateProgress.hidden = true;
+    fileUpdateApply.hidden = true;
+    fileUpdateStatus.textContent = error.message;
     note(error.message, {error: true});
   } finally {
-    apply.disabled = false;
+    try { sessionStorage.removeItem(fileUpdateSessionKey); } catch {}
+    fileUpdatePending = false;
+    fileUpdateApply.disabled = false;
+    fileUpdateButton.textContent = '检查文件';
   }
 }
-$('#v1-update-check-files')?.addEventListener('click', () => void requestFileUpdateCheck());
-$('#v1-update-apply-files')?.addEventListener('click', () => void requestFileUpdateApply());
+fileUpdateButton?.addEventListener('click', requestFileUpdateCheck);
+fileUpdateApply?.addEventListener('click', () => {
+  if (fileUpdateTarget) void runFileUpdate({commit: fileUpdateTarget});
+});
+try {
+  const pending = JSON.parse(sessionStorage.getItem(fileUpdateSessionKey));
+  if (/^[0-9a-f]{40}$/.test(pending?.commit) && pending.deadline > Date.now()) {
+    void runFileUpdate(pending);
+  }
+} catch {}
 $('#v1-update-settings-open')?.addEventListener('click', () => {
   const panel = $('#v1-update-settings-panel');
   panel.hidden = !panel.hidden;

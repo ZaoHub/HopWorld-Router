@@ -5,6 +5,7 @@ HOPWORLD_HYSTERIA, HOPWORLD_SSSERVER and HOPWORLD_TUIC_SERVER.
 Set HOPWORLD_TEST_DUAL_STACK=1 to verify both IPv4 and IPv6 listeners on an isolated test host.
 Set HOPWORLD_TEST_NATIVE_PROBES=1 and supply HOPWORLD_SSLOCAL and HOPWORLD_TUIC_CLIENT
 to verify the node manager's HTTP probe using each publisher's own client.
+Set HOPWORLD_TEST_COMPONENT_JOBS=1 to exercise the component jobs and state bridge.
 Set HOPWORLD_TEST_LIGHT_PROBE to a compiled hopworld-probe to also test lightweight REALITY forwarding.
 """
 
@@ -145,6 +146,7 @@ def main():
     dual_stack = os.environ.get('HOPWORLD_TEST_DUAL_STACK') == '1'
     native_probes = os.environ.get('HOPWORLD_TEST_NATIVE_PROBES') == '1'
     light_probe = os.environ.get('HOPWORLD_TEST_LIGHT_PROBE')
+    component_jobs = os.environ.get('HOPWORLD_TEST_COMPONENT_JOBS') == '1'
     for core_id, binary in binaries.items():
         if not binary:
             raise SystemExit(f'Set {PUBLISHERS[core_id][1]} to the binary path')
@@ -227,6 +229,20 @@ def main():
         store.save_acme_settings({**store.acme_settings(), 'domain': DOMAIN, 'cert_path': str(cert), 'key_path': str(key)})
         for service in store.independent.values():
             stack.callback(service.stop)
+        component_ids = {item['slug']: cid for cid, item in store.components.catalog.items()}
+
+        def component_job(core, action, **params):
+            job = store.components.submit(component_ids[core], {
+                'action': action, 'request_id': secrets.token_hex(16), 'confirm': True, **params,
+            }, 'e2e')
+            for _ in range(200):
+                job = store.components.get_job(job['job_id'])
+                if job['status'] not in ('queued', 'running'):
+                    assert job['status'] == 'succeeded', (core, action, job['result'])
+                    return
+                time.sleep(.05)
+            raise AssertionError(f'{core} {action} job timed out')
+
         taken = {target_port, handshake_port}
         profiles = {}
         for core in ('hysteria2', 'sing-box', 'mihomo', 'shadowsocks-rust', 'tuic-server', 'xray-core'):
@@ -234,7 +250,13 @@ def main():
                               'public_listener': dual_stack, 'egress': 'direct', 'upstream_id': ''}
             if dual_stack:
                 profiles[core]['address_family'] = 'dual'
-            store.start_independent_core(core, profiles[core])
+            if component_jobs:
+                component_job(core, 'configure', profile=profiles[core])
+                runtime = store.components.read(component_ids[core], '', {})['runtime']
+                assert runtime['service_state'] == 'running' and runtime['latest_probe_at']
+                assert runtime['installed'] and runtime['installed_version']
+            else:
+                store.start_independent_core(core, profiles[core])
             assert not store.xray.running() and not store.singbox.running() and not store.hysteria.running()
             assert [name for name, instance in store.independent.items() if instance.running()] == [core]
             service = store.independent[core]
@@ -265,7 +287,12 @@ def main():
                             raise
             assert any(node.get('core_id') == core for node in store.nodes())
             print(f'{core}: authenticated TCP and UDP relayed', flush=True)
-            store.stop_core(core)
+            if component_jobs:
+                component_job(core, 'stop')
+                runtime = store.components.read(component_ids[core], '', {})['runtime']
+                assert runtime['service_state'] == 'stopped'
+            else:
+                store.stop_core(core)
 
         for core, profile in profiles.items():
             store.start_independent_core(core, profile)

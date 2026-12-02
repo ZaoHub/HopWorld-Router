@@ -34,7 +34,8 @@ def build(version, output):
         for source in sorted((ROOT / 'router').rglob('*')):
             relative = source.relative_to(ROOT)
             static_asset = relative.parts[:2] == ('router', 'static') and source.suffix in {'.css', '.html', '.js', '.png'}
-            if (source.is_file() and not source.is_symlink() and (source.suffix == '.py' or static_asset)
+            component_catalog = relative.as_posix() == 'router/components/catalog.json'
+            if (source.is_file() and not source.is_symlink() and (source.suffix == '.py' or static_asset or component_catalog)
                     and not any(part.startswith('.') or part == '__pycache__' for part in relative.parts)):
                 install(source, app / relative)
         install(ROOT / 'deploy/hopworld-acme-dns-hook.sh', app / 'deploy/hopworld-acme-dns-hook.sh', 0o755)

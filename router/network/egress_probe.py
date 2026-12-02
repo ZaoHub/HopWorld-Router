@@ -3,6 +3,7 @@
 import ipaddress
 import socket
 import time
+from urllib.parse import urlsplit
 
 from router.network.errors import NetError
 
@@ -50,30 +51,37 @@ def local_addresses():
     return found
 
 
+def checked_endpoint(store, upstream_ref):
+    try:
+        link, _core = store.node_probe_spec(upstream_ref)
+        parts = urlsplit(link)
+        host, port = parts.hostname, parts.port
+    except (TypeError, ValueError):
+        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream target is not available', 400, False) from None
+    if not host or not port:
+        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream endpoint is incomplete', 400, False)
+    public_hosts = {value.lower().rstrip('.') for value in store.quality_local_hosts()}
+    addresses = resolve_public(host, port)
+    local = local_addresses()
+    if (host.lower().rstrip('.') in public_hosts
+            or any(address in local or str(address) in public_hosts for address in addresses)):
+        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream target loops back to this router', 400, False)
+    return addresses[0], port
+
+
 def builtin(store, node):
     if node['kind'] == 'local_direct' or not node['upstream_ref']:
         return _empty('exit_ip_not_observed')
-    try:
-        link, _core = store.node_probe_spec(node['upstream_ref'])
-    except (TypeError, ValueError):
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream target is not available', 400, False) from None
-    from urllib.parse import urlsplit
-    parts = urlsplit(link)
-    if not parts.hostname or not parts.port:
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream endpoint is incomplete', 400, False)
-    addresses = resolve_public(parts.hostname, parts.port)
-    if any(address in local_addresses() for address in addresses):
-        raise NetError('UPSTREAM_UNSUPPORTED', 'Upstream target loops back to this router', 400, False)
+    ip, port = checked_endpoint(store, node['upstream_ref'])
     started = time.monotonic()
-    tcp_ok = _tcp(addresses[0], parts.port)
-    udp_ok = _udp(addresses[0], parts.port)
+    tcp_ok = _tcp(ip, port)
     return {
         'observed_ip': None,
         'ip_family': None,
         'geo_source': '',
         'country_code': None,
         'tcp_ok': tcp_ok,
-        'udp_ok': udp_ok,
+        'udp_ok': False,
         'rtt_ms': int((time.monotonic() - started) * 1000) if tcp_ok else None,
         'loss': None,
         'reason': 'tcp_reachability_only' if tcp_ok else 'tcp_failed',
@@ -97,6 +105,9 @@ def classify(node, result, local_ips):
             return _row(observed, family, geo, country, tcp_ok, udp_ok, result, 'rejected', 'loop_or_non_public_exit')
         if ip in local_ips:
             return _row(observed, family, geo, country, tcp_ok, udp_ok, result, 'rejected', 'loop_or_non_public_exit')
+        if family is not None and family != f'ipv{ip.version}':
+            return _row(observed, family, geo, country, False, False, result, 'rejected', 'ip_family_mismatch')
+        family = f'ipv{ip.version}'
         if geo and country and country != node['country_code']:
             return _row(observed, family, geo, country, tcp_ok, udp_ok, result, 'rejected', 'country_mismatch')
         if geo and country == node['country_code'] and (tcp_ok or udp_ok):
@@ -130,20 +141,6 @@ def _tcp(ip, port):
     try:
         peer.settimeout(3)
         peer.connect((str(ip), port))
-        return True
-    except OSError:
-        return False
-    finally:
-        peer.close()
-
-
-def _udp(ip, port):
-    family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
-    peer = socket.socket(family, socket.SOCK_DGRAM)
-    try:
-        peer.settimeout(1)
-        peer.sendto(b'\x00', (str(ip), port))
-        peer.recvfrom(1500)
         return True
     except OSError:
         return False

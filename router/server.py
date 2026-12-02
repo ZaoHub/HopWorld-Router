@@ -31,6 +31,8 @@ from router.probe import HYSTERIA_SCHEMES, LIGHT_CLIENT_SCHEMES, TARGETS, TEST_U
 from router.local_proxy_discovery import discover
 from router import autostart, incremental_update, runtime_layout, system_update
 from router.database_backup import data_lock, snapshot
+from router.components.service import Components
+from router.components.storage import backup_before_migration
 from router.node_export import EXPORT_FORMATS, export_client_config
 from router.network_security import API as SECURITY_API, NetworkSecurity
 from router.network import Network
@@ -194,6 +196,7 @@ class Store:
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
         os.chmod(self.path, 0o600)
+        backup_before_migration(self)
         with self.connect() as db:
             db.executescript('''CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, links TEXT NOT NULL DEFAULT '[]', updated INTEGER, error TEXT); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);''')
             db.executescript('''CREATE TABLE IF NOT EXISTS manual_nodes (id TEXT PRIMARY KEY, link TEXT NOT NULL); CREATE TABLE IF NOT EXISTS disabled_nodes (id TEXT PRIMARY KEY);''')
@@ -231,6 +234,7 @@ class Store:
         self.security = NetworkSecurity(self)
         self.updates = UpdateCenter(self)
         self.network = Network(self)
+        self.components = Components(self)
 
     def _migrate_upstream_ids(self, db):
         manual = [row['link'] for row in db.execute('SELECT link FROM manual_nodes ORDER BY rowid')]
@@ -671,6 +675,37 @@ class Store:
         return next((service for key, profile in profiles.items()
                      if key != core_id and publisher_core(key) == core_id and profile.get('enabled')
                      and (service := self.publisher_runtime(key)).running()), primary)
+
+    def restart_core(self, core_id):
+        if not isinstance(core_id, str) or not core_id:
+            raise ValueError('内核无效')
+        service = self.core_runtime(core_id)
+        if service is None:
+            raise ValueError('这个内核不由本页启动，不能从这里重启')
+        with self._local_lock:
+            runtimes = [self.publisher_runtime(key) for key, profile in self.independent_profiles().items()
+                        if publisher_core(key) == core_id and profile.get('enabled')]
+            running = [runtime for runtime in dict.fromkeys([service, *runtimes]) if runtime.running()]
+            for runtime in running or [service]:
+                runtime.restart()
+
+    def uninstall_core(self, core_id):
+        if not isinstance(core_id, str) or not core_id:
+            raise ValueError('内核无效')
+        with self._local_lock:
+            target = bundled_binary(self.data_dir, core_id)
+            service = self.core_runtime(core_id)
+            if service and service.running() and service.binary:
+                try:
+                    busy = Path(service.binary).resolve() == target.resolve()
+                except OSError:
+                    busy = False
+                if busy:
+                    raise ValueError('这个内核正在运行，请先停止该内核')
+            removed = uninstall_core(self.data_dir, core_id)
+            if service:
+                service.locate()
+        return removed
 
     def core_logs(self, core_id):
         if not isinstance(core_id, str) or core_id not in PUBLISHERS:
@@ -1193,7 +1228,7 @@ class Store:
                     raise ValueError('无法保存切换配置，原发布已恢复') from error
                 raise
 
-    def start_independent_core(self, core_id, data, instance=''):
+    def validate_independent_config(self, core_id, data, instance=''):
         if not isinstance(core_id, str) or core_id not in PUBLISHERS or not isinstance(data, dict):
             raise ValueError('内核配置无效')
         profile_id = self._publisher_profile_id(core_id, instance, self.independent_profiles())
@@ -1235,6 +1270,12 @@ class Store:
             raise ValueError('公网 IP 证书仅用于 Hysteria 2 自动公网 IP 模式')
         if dual_ip and tls_mode == 'ip_acme':
             raise ValueError('公网 IP 证书模式只支持单地址族，双栈请选择自动 TLS 证书')
+        email = validate_acme_email(data.get('ip_certificate_email')) if tls_mode == 'ip_acme' else ''
+        return profile_id, port, mode, upstream_id, automatic, host, address_mode, family, ddns, dual_ip, tls_mode, email
+
+    def start_independent_core(self, core_id, data, instance=''):
+        (_, port, mode, upstream_id, automatic, host, address_mode, family, ddns, dual_ip, tls_mode,
+         email) = self.validate_independent_config(core_id, data, instance)
         ip_certificate = {'tls_mode': tls_mode, 'ip_certificate_email': '', 'ip_certificate_expires': 0,
                           'ip_certificate_pending': False}
         if dual_ip:
@@ -1256,7 +1297,6 @@ class Store:
                 raise ValueError('双栈自动公网 IP 需要有效的域名证书。也可选择安装证书覆盖的单一地址族。' if dual_ip
                                  else '检测到的公网 IP 没有匹配的管理 IP 证书，请配置有效的域名证书。')
         if tls_mode == 'ip_acme':
-            email = validate_acme_email(data.get('ip_certificate_email'))
             service = self.independent[core_id]
             if not service.locate():
                 raise ValueError(f'请先安装 {service.program}')
@@ -1273,6 +1313,7 @@ class Store:
                 raise ValueError('仍有旧版 QUIC 服务使用 Xray 出口，请先切换或停止这些服务')
             settings = self.local_node_settings()
             previous = profiles.get(profile_id) or self._legacy_profile(core_id, settings)
+            independent_running = profile_id in profiles and self.publisher_runtime(profile_id).running()
             binding = self.security.binding(profile_id)
             if binding and (mode != 'fixed' or upstream_id != binding['upstream_id']):
                 raise ValueError('当前 DNS 策略绑定了指定上游，请先在「网络安全」回滚策略')
@@ -1322,7 +1363,14 @@ class Store:
                 self._save_independent_profiles({**profiles, profile_id: profile}, legacy_settings=legacy_settings)
             except (OSError, ValueError, sqlite3.Error) as error:
                 if started:
-                    self.publisher_runtime(profile_id).stop()
+                    if independent_running:
+                        try:
+                            self.apply_security_profile(profile_id, previous, binding)
+                        except (OSError, ValueError) as restore_error:
+                            self.publisher_runtime(profile_id).stop()
+                            raise ValueError('独立内核配置恢复失败，请检查组件和发布配置') from restore_error
+                    else:
+                        self.publisher_runtime(profile_id).stop()
                 if legacy_running:
                     try:
                         if core_id == 'xray-core':
@@ -1919,7 +1967,10 @@ class Store:
 
     def remove_manual(self, identifier):
         with self.connect() as db:
-            return db.execute('DELETE FROM manual_nodes WHERE id=?', (identifier,)).rowcount > 0
+            removed = db.execute('DELETE FROM manual_nodes WHERE id=?', (identifier,)).rowcount > 0
+            if removed:
+                self.network.quality.invalidate(db, identifier)
+            return removed
 
     def _upstream_nodes(self, db):
         nodes = {}
@@ -1929,6 +1980,12 @@ class Store:
         for row in db.execute('SELECT id,link FROM manual_nodes ORDER BY rowid'):
             nodes.setdefault(row['id'], (row['link'], set()))[1].add('manual')
         return nodes
+
+    def quality_local_hosts(self):
+        profiles = [self.local_node_settings(), self.relay_settings(), *self.independent_profiles().values()]
+        return {profile.get(key) for profile in profiles
+                for key in ('public_host', 'public_host_ipv6', 'detected_host', 'detected_ipv6', 'domain')
+                if isinstance(profile.get(key), str)}
 
     def _node_entries(self, upstreams):
         raw, independent, published = self._local_publication()
@@ -2008,8 +2065,12 @@ class Store:
         if not isinstance(identifier, str) or not isinstance(enabled, bool): raise ValueError('节点设置无效')
         if not any(node['id'] == identifier for node in self.nodes()): raise ValueError('节点不存在')
         with self.connect() as db:
-            if enabled: db.execute('DELETE FROM disabled_nodes WHERE id=?', (identifier,))
-            else: db.execute('INSERT OR IGNORE INTO disabled_nodes VALUES (?)', (identifier,))
+            if enabled:
+                changed = db.execute('DELETE FROM disabled_nodes WHERE id=?', (identifier,)).rowcount
+            else:
+                changed = db.execute('INSERT OR IGNORE INTO disabled_nodes VALUES (?)', (identifier,)).rowcount
+            if changed:
+                self.network.quality.invalidate(db, identifier)
 
     def set_upstream_name(self, identifier, name):
         if not isinstance(identifier, str) or not isinstance(name, str):
@@ -2754,11 +2815,6 @@ class Store:
             self.ikev2.apply(settings)
 
 
-def _managed_core(store, core_id):
-    if not isinstance(core_id, str) or not core_id:
-        raise ValueError('内核无效')
-    return store.core_runtime(core_id)
-
 
 def make_handler(store, password, public_subscription=None, *, request_restart=None, ready=None,
                  management_local_only=False, management_https_host=''):
@@ -3169,6 +3225,8 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 except ValueError as exc:
                     return self.json(404, {'error': str(exc)})
                 return self.json(200, view) if view is not None else self.json(404, {'error': '请求不存在'})
+            if store.components.matches(path):
+                return store.components.handle(self, path)
             if path == '/api/v1/system':
                 return self.json(200, system_info(store))
             if path == '/api/v1/cores/profile':
@@ -3265,6 +3323,7 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 return self.reply(200, page, 'text/html; charset=utf-8', PAGE_HEADERS)
             if path == '/first-login.js':
                 return self.reply(200, (STATIC / 'first-login.js').read_bytes(), 'application/javascript; charset=utf-8')
+            if path == '/v1-components.js': return self.reply(200, (STATIC / 'v1-components.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/v1.js': return self.reply(200, (STATIC / 'v1.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/v1-icons.js': return self.reply(200, (STATIC / 'v1-icons.js').read_bytes(), 'application/javascript; charset=utf-8')
             if path == '/v1-overview-secret.js': return self.reply(200, (STATIC / 'v1-overview-secret.js').read_bytes(), 'application/javascript; charset=utf-8')
@@ -3359,7 +3418,7 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 }
                 return self.json(200, status)
             if path == '/api/v1/updates/runtime':
-                return self.json(200, runtime_layout.status())
+                return self.json(200, {**runtime_layout.status(), 'file_update': incremental_update.progress()})
             if path == '/api/v1/updates':
                 return self.json(200, {**store.updates.history(), 'preferences': store.updates.preferences(),
                                        'installation': system_update.current_target(),
@@ -3425,6 +3484,13 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 return self.json(404, {'error': '请求不存在'})
             self.do_POST()
 
+        def do_PATCH(self):
+            path = urlsplit(self.path).path
+            if getattr(self.server, 'subscription_only', False) or not path.startswith('/api/v1/net/admin/wireguard/'):
+                return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
+            if self.management_permitted():
+                return store.network.handle(self)
+
         def do_DELETE(self):
             if getattr(self.server, 'subscription_only', False):
                 return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
@@ -3457,6 +3523,8 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 if length < 0 or length > limit: raise ValueError('请求过大')
                 data = json.loads(self.rfile.read(length) or b'{}')
                 if not isinstance(data, dict): raise ValueError('请求格式错误')
+                if store.components.matches(path):
+                    return store.components.handle(self, path, data)
                 if path.startswith(SECURITY_API):
                     result = store.security.write(self.command, path.removeprefix(SECURITY_API), data)
                     return self.json(*result) if result is not None else self.json(404, {'error': '请求不存在'})
@@ -3677,38 +3745,14 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                         store.stop_core(data.get('id'), data.get('instance', ''))
                     return self.json(200, {'ok': True, 'system': system_info(store)})
                 elif path == '/api/v1/cores/restart':
-                    service = _managed_core(store, data.get('id'))
-                    if service is None:
-                        raise ValueError('这个内核不由本页启动，不能从这里重启')
-                    with store._local_lock:
-                        core_id = data['id']
-                        runtimes = [store.publisher_runtime(key) for key, profile in store.independent_profiles().items()
-                                    if publisher_core(key) == core_id and profile.get('enabled')]
-                        running = [runtime for runtime in dict.fromkeys([service, *runtimes]) if runtime.running()]
-                        for runtime in running or [service]:
-                            runtime.restart()
+                    store.restart_core(data.get('id'))
                     return self.json(200, {'ok': True, 'system': system_info(store)})
                 elif path == '/api/v1/cores/logs':
                     return self.json(200, {'ok': True, 'text': store.core_logs(data.get('id'))})
                 elif path == '/api/v1/cores/backup':
                     return self.json(200, {'filename': store.backup_core_configuration(data.get('id'))})
                 elif path == '/api/v1/cores/uninstall':
-                    core_id = data.get('id')
-                    if not isinstance(core_id, str) or not core_id:
-                        raise ValueError('内核无效')
-                    with store._local_lock:
-                        target = bundled_binary(store.data_dir, core_id)
-                        service = _managed_core(store, core_id)
-                        if service and service.running() and service.binary:
-                            try:
-                                busy = Path(service.binary).resolve() == target.resolve()
-                            except OSError:
-                                busy = False
-                            if busy:
-                                raise ValueError('这个内核正在运行，请先停止该内核')
-                        removed = uninstall_core(store.data_dir, core_id)
-                        if service:
-                            service.locate()
+                    removed = store.uninstall_core(data.get('id'))
                     return self.json(200, {'ok': True, 'removed': removed, 'system': system_info(store)})
                 elif path == '/api/v1/settings':
                     return self.json(200, store.save_management_settings(data))
@@ -3781,7 +3825,7 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     if action == 'check-files':
                         return self.json(200, {'ok': True, 'incremental': incremental_update.check()})
                     if action == 'apply-files':
-                        return self.json(200, incremental_update.apply())
+                        return self.json(200, incremental_update.apply(expected_commit=data.get('target_commit')))
                     raise ValueError('运行时更新操作无效')
                 elif path == '/api/ikev2':
                     return self.json(200, {'ok': True, 'ikev2': store.configure_ikev2(
@@ -3871,6 +3915,8 @@ def serve(data_dir, *, allow_restart=False):
     threading.Thread(target=collect_traffic, args=(store.traffic_history, store.local_traffic_status, stopped), daemon=True).start()
     threading.Thread(target=collect_publisher_traffic,
                      args=(store.publisher_traffic, store.publisher_traffic_status, stopped, SAMPLE_SECONDS), daemon=True).start()
+    quality_thread = threading.Thread(target=store.network.quality.run, args=(stopped,), daemon=True)
+    quality_thread.start()
 
     def restore_background():
         from router.subscription_reset import resume_pending
@@ -4003,6 +4049,7 @@ def serve(data_dir, *, allow_restart=False):
         public_subscription.close()
         management.close()
         relay_thread.join()
+        quality_thread.join(timeout=30)
         with store._local_lock:
             store.relay.stop()
         store.xray.stop()

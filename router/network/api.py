@@ -3,7 +3,7 @@
 import ipaddress
 import json
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from router.network import enrollment, identity, ipam
 from router.network.egress_registry import add_node, admin_view, pools_for_device, probe, regions, save_pool
@@ -11,6 +11,7 @@ from router.network.errors import AUTH_MESSAGE, NetError
 from router.network.identity import authenticate, heartbeat, public_view
 from router.network.migrations import _REQUEST_ID, immediate
 from router.network.policy_engine import etag, monitor, publish, rollback, select
+from router.network.wireguard import api as wireguard_api
 
 
 def handle(network, handler):
@@ -33,6 +34,18 @@ def handle(network, handler):
 
 def _dispatch(network, handler, parts, body):
     method = handler.command
+    if method == 'GET' and parts == ['wireguard', 'capabilities']:
+        if handler.headers.get('Authorization', '').startswith('Bearer '):
+            _wireguard_device(network, handler)
+        else:
+            _admin(handler, write=False)
+        _send(handler, network.wireguard.runtime.capabilities())
+        return
+    if parts[:3] == ['devices', 'me', 'wireguard']:
+        device = _wireguard_device(network, handler)
+        _send(handler, wireguard_api.device(network.wireguard, device, method, parts[3:], body),
+              headers={'Cache-Control': 'no-store'})
+        return
     if method == 'POST' and parts == ['pairings']:
         _admin(handler, write=True)
         _send(handler, enrollment.create_pairing(
@@ -43,7 +56,8 @@ def _dispatch(network, handler, parts, body):
     if method == 'POST' and parts == ['devices', 'enroll']:
         if not _channel_ok(handler):
             raise NetError('UNAUTHORIZED', 'Enrollment requires HTTPS', 403, False)
-        _send(handler, enrollment.enroll(network, body, handler.client_address[0]))
+        _send(handler, enrollment.enroll(network, body, handler.client_address[0]),
+              headers={'Cache-Control': 'no-store'})
         return
     if method == 'GET' and parts == ['devices', 'me']:
         device = _device(network, handler)
@@ -64,11 +78,11 @@ def _dispatch(network, handler, parts, body):
     if method == 'GET' and parts == ['policies', 'active']:
         device = _device(network, handler)
         document = publish(network, device['id'])
-        tag = etag(document)
-        if _etag_matches(handler.headers.get('If-None-Match'), tag):
-            handler.reply(304, '', headers={'ETag': tag})
+        headers = _policy_headers(document)
+        if _etag_matches(handler.headers.get('If-None-Match'), headers['ETag']):
+            handler.reply(304, '', headers=headers)
             return
-        handler.reply(200, json.dumps(document, ensure_ascii=False), headers={'ETag': tag})
+        handler.reply(200, json.dumps(document, ensure_ascii=False), headers=headers)
         return
     if method == 'PUT' and parts == ['devices', 'me', 'selection']:
         device = _device(network, handler)
@@ -105,11 +119,21 @@ def _dispatch(network, handler, parts, body):
         _admin(handler, write=method != 'GET')
         _admin_route(network, handler, method, parts[1:], body)
         return
+    if method == 'GET' and len(parts) == 2 and parts[0] == 'acceleration':
+        _acceleration(network, handler, parts[1])
+        return
     raise NetError('NOT_FOUND', 'Request was not found', 404, False)
 
 
 def _admin_route(network, handler, method, parts, body):
-    if method == 'GET' and parts == ['ip-pools']:
+    if parts[:1] == ['wireguard']:
+        _send(handler, wireguard_api.admin(network.wireguard, method, parts[1:], body,
+              secure=(handler.secure_management_request() or handler.local_initialization())
+              if parts[1:] == ['upstreams', 'import'] else False),
+              headers={'Cache-Control': 'no-store'})
+    elif parts[:1] in (['quality'], ['acceleration']):
+        _quality_admin(network.quality, handler, method, parts, body)
+    elif method == 'GET' and parts == ['ip-pools']:
         _send(handler, ipam.list_admin(network))
     elif method == 'POST' and parts == ['ip-pools']:
         _send(handler, ipam.create_pool(network, 'admin', body))
@@ -144,6 +168,71 @@ def _admin_route(network, handler, method, parts, body):
         raise NetError('NOT_FOUND', 'Request was not found', 404, False)
 
 
+def _query(handler):
+    try:
+        return dict(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=20))
+    except ValueError:
+        raise NetError('BAD_REQUEST', 'Invalid quality query', 400, False) from None
+
+
+def _quality_admin(quality, handler, method, parts, body):
+    query = _query(handler)
+    section, *path = parts
+    if method == 'GET' and path == ['config']:
+        _send(handler, quality.config())
+    elif method == 'PUT' and path == ['config']:
+        _send(handler, quality.save_config(body))
+    elif section == 'quality' and method == 'GET' and path == ['summary']:
+        _send(handler, quality.summary())
+    elif section == 'quality' and method == 'GET' and path == ['agents']:
+        _send(handler, {'agents': [{'id': 'router-local', 'kind': 'local'}]})
+    elif section == 'quality' and method == 'GET' and path == ['upstreams']:
+        _send(handler, quality.upstreams(query))
+    elif section == 'quality' and method == 'GET' and len(path) == 2 and path[0] == 'upstreams':
+        _send(handler, quality.detail(path[1]))
+    elif section == 'quality' and method == 'GET' and len(path) == 3 and path[0] == 'upstreams':
+        if path[2] == 'series':
+            _send(handler, quality.series(path[1], query))
+        elif path[2] == 'events':
+            _send(handler, quality.events(query, node_id=path[1]))
+        else:
+            raise NetError('NOT_FOUND', 'Request was not found', 404, False)
+    elif section == 'quality' and method == 'GET' and len(path) == 2 and path[0] == 'probes':
+        _send(handler, quality.task(path[1]))
+    elif section == 'quality' and method == 'POST' and len(path) == 3 and path[0] == 'upstreams' and path[2] == 'probe':
+        _send(handler, quality.enqueue(path[1], body))
+    elif section == 'acceleration' and method == 'POST' and path == ['probes', 'run'] and set(body) == {'node_id'}:
+        _send(handler, quality.enqueue(body['node_id'], {}))
+    elif section == 'acceleration' and method == 'POST' and path == ['switch']:
+        raise NetError('CONFIG_APPLY_FAILED', 'L3 gateway backend is not installed', 409, False)
+    else:
+        raise NetError('NOT_FOUND', 'Request was not found', 404, False)
+
+
+def _acceleration(network, handler, action):
+    quality = network.quality
+    query = _query(handler)
+    bearer = handler.headers.get('Authorization', '').startswith('Bearer ')
+    if bearer:
+        device = _device(network, handler)
+    else:
+        _admin(handler, write=False)
+        device = _device_row(network, query['device_id']) if query.get('device_id') else None
+    if action == 'events':
+        _send(handler, quality.events(query, device_id=device['id'] if device else None))
+    elif action == 'paths':
+        _send(handler, quality.device_paths(device) if device else quality.upstreams(query))
+    elif action in ('status', 'recommendation'):
+        if device:
+            _send(handler, quality.recommendation(device))
+        elif action == 'status':
+            _send(handler, quality.summary())
+        else:
+            raise NetError('BAD_REQUEST', 'A device is required', 400, False)
+    else:
+        raise NetError('NOT_FOUND', 'Request was not found', 404, False)
+
+
 def _delete_device(network, handler, device_id):
     header = handler.headers.get('Authorization', '')
     if header.startswith('Bearer '):
@@ -155,6 +244,12 @@ def _delete_device(network, handler, device_id):
         _admin(handler, write=True)
         actor = 'admin'
     _send(handler, enrollment.revoke(network, device_id, actor))
+
+
+def _wireguard_device(network, handler):
+    if not (handler.secure_management_request() or handler.local_initialization()):
+        raise NetError('UNAUTHORIZED', 'WireGuard device requests require HTTPS or local management', 403)
+    return _device(network, handler)
 
 
 def _device(network, handler):
@@ -246,8 +341,15 @@ def _etag_matches(header, tag):
 
 def _send(handler, payload, headers=None):
     if isinstance(payload, dict) and payload.get('schema_version') == 'HW-NET-1':
-        headers = {'ETag': etag(payload)}
+        headers = {**(headers or {}), **_policy_headers(payload)}
     handler.reply(200, json.dumps(payload, ensure_ascii=False), headers=headers)
+
+
+def _policy_headers(document):
+    headers = {'ETag': etag(document)}
+    if document.get('route_mode') == 'router_gateway':
+        headers['X-HopWorld-Dataplane'] = 'inactive'
+    return headers
 
 
 def _fail(handler, error, request_id):

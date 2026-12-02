@@ -9,6 +9,7 @@ import subprocess
 import stat
 import tempfile
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from router.release_channel import API, REPOSITORY
@@ -30,9 +31,15 @@ LEGACY_UPDATE_MESSAGE = '旧系统安装仅支持文件预览。请按目标 Git
 
 
 def _json(url):
-    request = Request(url, headers={'User-Agent': 'HopWorld-Router', 'Accept': 'application/vnd.github+json'})
-    with urlopen(request, timeout=12) as response:
-        raw = response.read(4 * 1024 * 1024 + 1)
+    request = Request(url, headers={'User-Agent': 'HopWorld-Router', 'Accept': 'application/vnd.github+json',
+                                    'Cache-Control': 'no-cache'})
+    try:
+        with urlopen(request, timeout=12) as response:
+            raw = response.read(4 * 1024 * 1024 + 1)
+    except HTTPError as exc:
+        raise ValueError(f'GitHub 返回 HTTP {exc.code}，请稍后重新检查') from exc
+    except (URLError, TimeoutError) as exc:
+        raise ValueError('暂时无法连接 GitHub，请检查服务器网络后重试') from exc
     if len(raw) > 4 * 1024 * 1024:
         raise ValueError('更新信息过大')
     return json.loads(raw)
@@ -96,7 +103,7 @@ def _artifact_urls(commit, fetch=_json):
         name = asset.get('name')
         url = asset.get('browser_download_url')
         for key, expected in wanted.items():
-            if name == expected and isinstance(url, str) and url.startswith('https://'):
+            if name == expected and url == f'https://github.com/{REPOSITORY}/releases/download/{RUNTIME_RELEASE_TAG}/{expected}':
                 found[key] = url
     missing = [key for key in wanted if key not in found]
     if missing:
@@ -108,8 +115,9 @@ def check(*, root=None, fetch=_json):
     """Compare active runtime commit to GitHub main; detect signed artifact readiness."""
     runtime = runtime_status(root)
     channel = runtime.get('channel') or 'stable'
-    tip_payload = fetch(API + '/commits/main')
-    tip = tip_payload.get('sha') if isinstance(tip_payload, dict) else None
+    ref = fetch(API + '/git/ref/heads/main')
+    tip_object = ref.get('object') if isinstance(ref, dict) else None
+    tip = tip_object.get('sha') if isinstance(tip_object, dict) else None
     if not isinstance(tip, str) or not FULL_COMMIT.fullmatch(tip):
         raise ValueError('无法读取 GitHub main 提交')
     tip = tip.lower()
@@ -128,19 +136,13 @@ def check(*, root=None, fetch=_json):
         'repository': REPOSITORY,
         'release_major': RELEASE_MAJOR,
     }
-    if channel == 'stable':
-        result.update(
-            state='blocked',
-            note='正式通道默认不自动跟踪 main。可在更新设置中切换到开发通道后再检查文件。',
-        )
-        return result
     if not baseline:
         result.update(
             state='unavailable',
             error='尚无运行基线 Commit。请先完成运行时迁移或配置 HOPWORLD_SOURCE_COMMIT。',
         )
         return result
-    if baseline.startswith(tip) or tip.startswith(baseline):
+    if tip.startswith(baseline):
         result['note'] = '本地运行 Commit 已与 main 一致'
         return result
     info = fetch(API + f'/compare/{baseline}...{tip}')
@@ -170,12 +172,17 @@ def check(*, root=None, fetch=_json):
         return result
     artifact = False
     note = '已列出与 main 的文件差异。'
-    try:
-        _artifact_urls(tip, fetch=fetch)
-        artifact = True
-        note += '已找到签名运行时产物，可以应用。'
-    except ValueError as exc:
-        note += f' {exc}'
+    if channel != 'development':
+        note += '切换到开发通道后可应用签名增量。'
+    elif not runtime.get('migrated') or not resolve_current(root):
+        note += '请先迁移到独立运行时。'
+    else:
+        try:
+            _artifact_urls(tip, fetch=fetch)
+            artifact = True
+            note += '已找到签名运行时产物，可以应用。'
+        except ValueError as exc:
+            note += f' {exc}'
     result.update(
         state='available',
         changes=changes,
@@ -211,17 +218,37 @@ def write_pending(commit, root=None):
     return path
 
 
-def apply(*, root=None, fetch=_json, start_unit=True):
+def progress(root=None):
+    # The installed APT worker writes this atomically before and after its verified restart.
+    try:
+        with ((root or runtime_root()) / 'page-status.json').open('rb') as handle:
+            job = json.loads(handle.read(4096))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(job, dict) or job.get('state') not in ('running', 'complete', 'failed'):
+        return {}
+    if not isinstance(job.get('id'), str) or not job['id']:
+        return {}
+    return {'id': job['id'], 'state': job['state']}
+
+
+def apply(*, root=None, fetch=_json, start_unit=True, expected_commit=None):
     """Queue a signed runtime apply and start the root updater when available."""
     preview = check(root=root, fetch=fetch)
     if preview.get('state') != 'available' or not preview.get('apply_ready'):
         raise ValueError(preview.get('error') or preview.get('note') or '当前没有可应用的增量更新')
     commit = preview['target_commit']
-    write_pending(commit, root=root)
-    if not start_unit:
-        return {'ok': True, 'queued': commit, 'started': False}
-    _start_worker(UNIT)
-    return {'ok': True, 'queued': commit, 'started': True}
+    if expected_commit is not None and expected_commit != commit:
+        raise ValueError('GitHub main 已变更，请重新检查并确认文件差异')
+    previous_job = progress(root).get('id')
+    pending = write_pending(commit, root=root)
+    if start_unit:
+        try:
+            _start_worker(UNIT)
+        except ValueError:
+            pending.unlink(missing_ok=True)
+            raise
+    return {'ok': True, 'queued': commit, 'started': start_unit, 'previous_job': previous_job}
 
 
 def _start_worker(unit):

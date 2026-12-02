@@ -66,8 +66,8 @@ class RuntimeLayoutTests(unittest.TestCase):
         runtime_layout.set_channel('development', root=self.root)
 
         def fetch(url):
-            if url.endswith('/commits/main'):
-                return {'sha': tip}
+            if url.endswith('/git/ref/heads/main'):
+                return {'object': {'sha': tip}}
             if url.endswith(f'/compare/{source}...{tip}'):
                 return {'files': [{'filename': 'router/server.py', 'status': 'modified'}]}
             raise AssertionError(url)
@@ -128,21 +128,35 @@ class IncrementalPreviewTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_stable_channel_blocks_main_tracking(self):
+    def test_stable_channel_previews_main_but_cannot_apply(self):
         def fetch(url):
-            if url.endswith('/commits/main'):
-                return {'sha': 'b' * 40}
+            if url.endswith('/git/ref/heads/main'):
+                return {'object': {'sha': 'b' * 40}}
+            if '/compare/' in url:
+                return {'files': [{'filename': 'router/app.py', 'status': 'modified'}]}
             raise AssertionError(url)
 
         result = incremental_update.check(root=self.root, fetch=fetch)
-        self.assertEqual(result['state'], 'blocked')
+        self.assertEqual(result['changed_files'], ['router/app.py'])
+        self.assertFalse(result['apply_ready'])
+        with self.assertRaisesRegex(ValueError, '开发通道'):
+            incremental_update.apply(root=self.root, fetch=fetch, start_unit=False)
+
+    def test_same_commit_skips_comparison(self):
+        def fetch(url):
+            self.assertTrue(url.endswith('/git/ref/heads/main'))
+            return {'object': {'sha': 'a' * 40}}
+
+        result = incremental_update.check(root=self.root, fetch=fetch)
+        self.assertEqual(result['state'], 'current')
+        self.assertFalse(result['apply_ready'])
 
     def test_development_channel_lists_allowed_files(self):
         runtime_layout.set_channel('development', root=self.root)
 
         def fetch(url):
-            if url.endswith('/commits/main'):
-                return {'sha': 'b' * 40}
+            if url.endswith('/git/ref/heads/main'):
+                return {'object': {'sha': 'b' * 40}}
             if '/compare/' in url:
                 return {'files': [
                     {'filename': 'router/runtime_layout.py', 'status': 'added'},
@@ -155,8 +169,8 @@ class IncrementalPreviewTests(unittest.TestCase):
 
         # _artifact_urls catches missing release via fetch returning bad shape
         def fetch2(url):
-            if url.endswith('/commits/main'):
-                return {'sha': 'b' * 40}
+            if url.endswith('/git/ref/heads/main'):
+                return {'object': {'sha': 'b' * 40}}
             if '/compare/' in url:
                 return {'files': [
                     {'filename': 'router/runtime_layout.py', 'status': 'added'},
@@ -178,8 +192,8 @@ class IncrementalPreviewTests(unittest.TestCase):
         tip = 'b' * 40
 
         def fetch(url):
-            if url.endswith('/commits/main'):
-                return {'sha': tip}
+            if url.endswith('/git/ref/heads/main'):
+                return {'object': {'sha': tip}}
             if '/compare/' in url:
                 return {'files': [{'filename': 'router/runtime_layout.py', 'status': 'modified'}]}
             if url.endswith('/releases/tags/runtime-v1'):
@@ -193,8 +207,14 @@ class IncrementalPreviewTests(unittest.TestCase):
 
         result = incremental_update.check(root=self.root, fetch=fetch)
         self.assertTrue(result['apply_ready'])
-        queued = incremental_update.apply(root=self.root, fetch=fetch, start_unit=False)
+        with self.assertRaisesRegex(ValueError, '重新检查'):
+            incremental_update.apply(root=self.root, fetch=fetch, start_unit=False, expected_commit='c' * 40)
+        self.assertFalse((self.root / incremental_update.PENDING).exists())
+        (self.root / 'page-status.json').write_text('{"state":"complete","id":"old-job"}', encoding='utf-8')
+        queued = incremental_update.apply(root=self.root, fetch=fetch, start_unit=False, expected_commit=tip)
         self.assertEqual(queued['queued'], tip)
+        self.assertEqual(queued['previous_job'], 'old-job')
+        self.assertEqual(incremental_update.progress(self.root), {'state': 'complete', 'id': 'old-job'})
 
 
 if __name__ == '__main__':

@@ -1,0 +1,1380 @@
+[
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K1",
+    "slug": "sing-box",
+    "category": "proxy_core",
+    "display_name_zh": "sing-box",
+    "display_name_en": "sing-box",
+    "aliases": [],
+    "summary_zh": "sing-box 是模块化多协议网络代理平台，可将入站接入、上游出站、DNS 解析、规则路由和网络接口能力整合管理。适合需要统一调度多种代理协议、精细分流及管理服务器出口的部署场景。",
+    "description_zh": "通过 JSON 配置组织入站、出站、DNS、路由及可用端点；HopWorld-Router 保留现有进程与配置机制，组件注册中心仅提供统一展示和状态桥接。",
+    "use_cases": [
+      "多协议服务端",
+      "节点中转",
+      "上游出口",
+      "DNS 与路由分流"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "Hysteria 2",
+        "direction": "inbound",
+        "transport": "UDP / QUIC",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      },
+      {
+        "name": "TUIC v5",
+        "direction": "inbound",
+        "transport": "UDP / QUIC",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      },
+      {
+        "name": "固定上游节点",
+        "direction": "outbound",
+        "transport": "取决于已选节点协议",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      }
+    ],
+    "protocol_notes": "支持多类代理入站/出站；传输能力按锁定版本对 VLESS/VMess/Trojan/SS/Hysteria2/TUIC/AnyTLS 等逐项验证；TUN/endpoint 与代理传输单独记录",
+    "security": {
+      "encryption": "TLS（QUIC）",
+      "authentication": "密码或 TUIC 用户凭据",
+      "key_management": "TLS 私钥与实例凭据由 Router 原有发布配置管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信发行包；运行权限；监听端口与配置路径；TUN/防火墙能力按功能预检"
+      },
+      {
+        "os": "Linux",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信发行包；运行权限；监听端口与配置路径；TUN/防火墙能力按功能预检"
+      },
+      {
+        "os": "Darwin",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信发行包；运行权限；监听端口与配置路径；TUN/防火墙能力按功能预检"
+      },
+      {
+        "os": "Darwin",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信发行包；运行权限；监听端口与配置路径；TUN/防火墙能力按功能预检"
+      }
+    ],
+    "platform_notes": "Linux 服务端优先；Windows/macOS 等以官方发行版及实际架构测试为准",
+    "system_requirements": {
+      "dependencies": [
+        "可信发行包；运行权限；监听端口与配置路径；TUN/防火墙能力按功能预检"
+      ],
+      "permissions": [
+        "安装目录写入权限与监听端口权限"
+      ],
+      "ports": [
+        "配置示例：8444（以当前发布配置为准）"
+      ],
+      "backend_types": [
+        "process"
+      ]
+    },
+    "limitations": [
+      "多协议支持不代表每种传输方式都可入站和出站",
+      "需要防止和系统代理/TUN 及其他路由管理器冲突"
+    ],
+    "official": {
+      "project_url": "https://sing-box.sagernet.org/",
+      "docs_url": "https://sing-box.sagernet.org/configuration/",
+      "license_id": "verify_release",
+      "license_source": "https://sing-box.sagernet.org/"
+    },
+    "runtime_notes": "复用 K1 既有安装、启动、端口、配置、日志与健康检查",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要协议": "Hysteria 2 / TUIC v5",
+      "传输方式": "UDP / QUIC",
+      "认证方式": "多协议入口",
+      "出口方式": "固定上游 / 直连"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K2",
+    "slug": "xray-core",
+    "category": "proxy_core",
+    "display_name_zh": "Xray-core",
+    "display_name_en": "Xray-core",
+    "aliases": [],
+    "summary_zh": "Xray-core 是灵活的网络代理核心，可承载 VLESS、VMess、Trojan 等代理服务，并提供 REALITY、XTLS Vision、XHTTP 等特色安全与传输能力。适合需要细致配置代理入站、出站及特殊传输组合的节点。",
+    "description_zh": "通过 Xray 配置建立入站与出站，路由规则根据会话匹配目标；强制用官方版本能力矩阵决定 VLESS/REALITY/XHTTP/其他传输是否可用。",
+    "use_cases": [
+      "VLESS/VMess/Trojan 服务端",
+      "REALITY",
+      "XHTTP",
+      "分流中转"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "VLESS REALITY",
+        "direction": "inbound",
+        "transport": "TCP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      },
+      {
+        "name": "固定上游节点",
+        "direction": "outbound",
+        "transport": "取决于已选节点协议",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      }
+    ],
+    "protocol_notes": "以 VLESS、VMess、Trojan 为重点；TCP/WS/gRPC/XHTTP、HTTP/3 等是否支持取决于协议/版本/方向，不按截图六项全部勾选",
+    "security": {
+      "encryption": "REALITY",
+      "authentication": "VLESS UUID",
+      "key_management": "每个实例使用对应的 REALITY 密钥"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "受信任二进制和配置；监听端口；证书/时间同步（按配置）；适当网络权限"
+      },
+      {
+        "os": "Linux",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "受信任二进制和配置；监听端口；证书/时间同步（按配置）；适当网络权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "受信任二进制和配置；监听端口；证书/时间同步（按配置）；适当网络权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "受信任二进制和配置；监听端口；证书/时间同步（按配置）；适当网络权限"
+      }
+    ],
+    "platform_notes": "Linux 服务端优先；其他系统按项目发布与实际测试确认",
+    "system_requirements": {
+      "dependencies": [
+        "受信任二进制和配置；监听端口；证书/时间同步（按配置）；适当网络权限"
+      ],
+      "permissions": [
+        "安装目录写入权限与监听端口权限"
+      ],
+      "ports": [
+        "配置示例：8443（以当前发布配置为准）"
+      ],
+      "backend_types": [
+        "process"
+      ]
+    },
+    "limitations": [
+      "不能认为所有旧传输协议在最新版仍可用",
+      "XHTTP 与 REALITY 的适配依实际版本与客户端能力决定"
+    ],
+    "official": {
+      "project_url": "https://github.com/XTLS/Xray-core",
+      "docs_url": "https://xtls.github.io/",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/XTLS/Xray-core"
+    },
+    "runtime_notes": "复用 K2 现有实例/发布/订阅/日志/回滚",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要协议": "VLESS REALITY",
+      "传输方式": "TCP",
+      "认证方式": "REALITY / 用户凭据",
+      "出口方式": "固定上游 / 直连"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K3",
+    "slug": "mihomo",
+    "category": "proxy_core",
+    "display_name_zh": "mihomo",
+    "display_name_en": "mihomo",
+    "aliases": [],
+    "summary_zh": "mihomo 是面向 Clash 生态的多协议网络核心，擅长处理策略组、规则匹配、代理提供者及多节点选择。适合需要兼容 Clash 风格配置、管理供应商订阅，以及将复杂选择策略与服务器网络出口协同的环境。",
+    "description_zh": "通过配置与 API 管理 providers、proxy-groups、rules 及监听器；Router 节点导入与策略层复用原有实现，不把客户端自动选线策略强制挪到 Router。",
+    "use_cases": [
+      "Clash 生态兼容",
+      "策略组",
+      "订阅代理提供者",
+      "规则路由"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "Shadowsocks",
+        "direction": "inbound",
+        "transport": "TCP / UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      },
+      {
+        "name": "固定上游节点",
+        "direction": "outbound",
+        "transport": "取决于已选节点协议",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      }
+    ],
+    "protocol_notes": "HTTP/SOCKS 入站及多类代理上游；VLESS/VMess/Trojan/SS 等按官方当前构建和方向能力列出",
+    "security": {
+      "encryption": "Shadowsocks AEAD",
+      "authentication": "预共享密码",
+      "key_management": "发布密码由实例配置管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信二进制；配置文件；策略文件/订阅源与对应网络权限"
+      },
+      {
+        "os": "Linux",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信二进制；配置文件；策略文件/订阅源与对应网络权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信二进制；配置文件；策略文件/订阅源与对应网络权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信二进制；配置文件；策略文件/订阅源与对应网络权限"
+      }
+    ],
+    "platform_notes": "Linux 服务器优先；其他目标按发布构建与真实内核能力决定",
+    "system_requirements": {
+      "dependencies": [
+        "可信二进制；配置文件；策略文件/订阅源与对应网络权限"
+      ],
+      "permissions": [
+        "安装目录写入权限与监听端口权限"
+      ],
+      "ports": [
+        "配置示例：8388（以当前发布配置为准）"
+      ],
+      "backend_types": [
+        "process"
+      ]
+    },
+    "limitations": [
+      "入站 Listener、上游出站与 provider 能力并不完全对称",
+      "与 Router 总路由所有权需要隔离"
+    ],
+    "official": {
+      "project_url": "https://github.com/MetaCubeX/mihomo",
+      "docs_url": "https://wiki.metacubex.one/",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/MetaCubeX/mihomo"
+    },
+    "runtime_notes": "复用 K3 既有策略、进程、订阅和日志",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要协议": "Shadowsocks",
+      "传输方式": "TCP / UDP",
+      "认证方式": "密码",
+      "出口方式": "固定上游 / 直连"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K4",
+    "slug": "hysteria2",
+    "category": "native_proxy",
+    "display_name_zh": "Hysteria2",
+    "display_name_en": "Hysteria 2",
+    "aliases": [],
+    "summary_zh": "Hysteria 2 是基于 QUIC 的专用代理实现，拥有独立服务端与客户端程序，可通过可配置的网络拥塞机制完成数据传输。适用于需要独立管理 QUIC 服务、服务端认证及专用网络调优的环境，效果取决于实际线路。",
+    "description_zh": "使用 Hysteria 2 原生服务端配置 QUIC 监听、TLS、用户认证和出站转发；必须保证是真实原生程序而非其他内核兼容模块。",
+    "use_cases": [
+      "专用 QUIC 服务端",
+      "UDP 场景",
+      "原生参数调优与性能测试"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "Hysteria 2",
+        "direction": "inbound",
+        "transport": "UDP / QUIC",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      },
+      {
+        "name": "固定上游节点",
+        "direction": "outbound",
+        "transport": "取决于已选节点协议",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      }
+    ],
+    "protocol_notes": "原生 Hysteria2 入站及与该实现能力匹配的转发；基于 UDP/QUIC，不能把 QUIC 等同任意代理通用传输",
+    "security": {
+      "encryption": "TLS（QUIC）",
+      "authentication": "密码",
+      "key_management": "TLS 私钥与实例密码由发布配置管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "UDP 可达；合法有效的 TLS 配置；系统时间与端口/进程权限"
+      },
+      {
+        "os": "Linux",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "UDP 可达；合法有效的 TLS 配置；系统时间与端口/进程权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "UDP 可达；合法有效的 TLS 配置；系统时间与端口/进程权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "UDP 可达；合法有效的 TLS 配置；系统时间与端口/进程权限"
+      }
+    ],
+    "platform_notes": "Linux 服务端；其他平台依官方发行与兼容测试",
+    "system_requirements": {
+      "dependencies": [
+        "UDP 可达；合法有效的 TLS 配置；系统时间与端口/进程权限"
+      ],
+      "permissions": [
+        "安装目录写入权限与监听端口权限"
+      ],
+      "ports": [
+        "配置示例：8442（以当前发布配置为准）"
+      ],
+      "backend_types": [
+        "process"
+      ]
+    },
+    "limitations": [
+      "丢包线路并非一定更快",
+      "不能把带宽宣称为网络加速保证",
+      "不得伪造 TCP/UDP 中转能力"
+    ],
+    "official": {
+      "project_url": "https://github.com/apernet/hysteria",
+      "docs_url": "https://v2.hysteria.network/",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/apernet/hysteria"
+    },
+    "runtime_notes": "独立 K4 进程/配置/证书与流量状态",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要协议": "Hysteria 2",
+      "传输方式": "UDP / QUIC",
+      "认证方式": "TLS / 密码",
+      "出口方式": "独立服务"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K5",
+    "slug": "shadowsocks-rust",
+    "category": "native_proxy",
+    "display_name_zh": "shadowsocks-rust",
+    "display_name_en": "Shadowsocks-rust",
+    "aliases": [],
+    "summary_zh": "shadowsocks-rust 是用 Rust 编写的独立 Shadowsocks 实现，提供轻量级代理服务与 TCP、UDP 转发能力。适用于只需要 Shadowsocks 协议、希望减少额外协议模块，以及单独运维认证和端口的专用代理节点。",
+    "description_zh": "使用独立 ssserver 等程序处理 Shadowsocks 服务；不再经由 sing-box/Xray 转译成“假原生”。",
+    "use_cases": [
+      "专用 Shadowsocks 服务",
+      "低复杂度代理部署",
+      "TCP/UDP 转发"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "Shadowsocks",
+        "direction": "inbound",
+        "transport": "TCP / UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      }
+    ],
+    "protocol_notes": "Shadowsocks；TCP/UDP 支持以运行二进制、加密方法、配置和版本验证为准",
+    "security": {
+      "encryption": "Shadowsocks AEAD",
+      "authentication": "预共享密码",
+      "key_management": "发布密码由实例配置管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信独立程序；可用端口；认证密钥；服务管理权限"
+      },
+      {
+        "os": "Linux",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信独立程序；可用端口；认证密钥；服务管理权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信独立程序；可用端口；认证密钥；服务管理权限"
+      },
+      {
+        "os": "Darwin",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信独立程序；可用端口；认证密钥；服务管理权限"
+      }
+    ],
+    "platform_notes": "Linux 服务端优先；其他平台官方发行包按环境验证",
+    "system_requirements": {
+      "dependencies": [
+        "可信独立程序；可用端口；认证密钥；服务管理权限"
+      ],
+      "permissions": [
+        "安装目录写入权限与监听端口权限"
+      ],
+      "ports": [
+        "配置示例：8389（以当前发布配置为准）"
+      ],
+      "backend_types": [
+        "process"
+      ]
+    },
+    "limitations": [
+      "不提供 VLESS/VMess 等通用代理能力",
+      "防火墙/路由分流由平台统一管理"
+    ],
+    "official": {
+      "project_url": "https://github.com/shadowsocks/shadowsocks-rust",
+      "docs_url": "https://github.com/shadowsocks/shadowsocks-rust",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/shadowsocks/shadowsocks-rust"
+    },
+    "runtime_notes": "独立 K5 进程/端口/流量日志",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要协议": "Shadowsocks",
+      "传输方式": "TCP / UDP",
+      "认证方式": "密码 / AEAD",
+      "运行方式": "独立服务"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K6",
+    "slug": "tuic-server",
+    "category": "native_proxy",
+    "display_name_zh": "TUIC Server",
+    "display_name_en": "TUIC Server",
+    "aliases": [],
+    "summary_zh": "TUIC 是基于 QUIC 的代理协议，可由独立服务端实现提供传输服务。它适合需要验证 TUIC 客户端兼容性、QUIC 连接行为与 UDP 转发的场景，但不同社区服务端实现的维护状态、协议版本及运行特性需要先逐项确认。",
+    "description_zh": "K6 必须锁定真实独立服务端实现、仓库、发行版本、协议版本和校验和；不能将 sing-box 内置 TUIC 冒充独立 TUIC 进程。",
+    "use_cases": [
+      "专用 TUIC 服务端",
+      "QUIC/UDP 业务",
+      "特定客户端协议兼容"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "TUIC v5",
+        "direction": "inbound",
+        "transport": "UDP / QUIC",
+        "version_constraint": "TUIC Server 1.0.0 / TUIC v5",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "Router 发布配置"
+      }
+    ],
+    "protocol_notes": "TUIC（例如 v5，须匹配选择的维护实现）；UDP/QUIC；其他特性逐版本核验",
+    "security": {
+      "encryption": "TLS（QUIC）",
+      "authentication": "UUID 与密码",
+      "key_management": "TLS 私钥与实例凭据由发布配置管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "锁定可信实现；UDP 可达；TLS/证书；配置与安装依赖"
+      },
+      {
+        "os": "Linux",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "锁定可信实现；UDP 可达；TLS/证书；配置与安装依赖"
+      },
+      {
+        "os": "Darwin",
+        "arch": "arm64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "锁定可信实现；UDP 可达；TLS/证书；配置与安装依赖"
+      },
+      {
+        "os": "Darwin",
+        "arch": "amd64",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "锁定可信实现；UDP 可达；TLS/证书；配置与安装依赖"
+      }
+    ],
+    "platform_notes": "受限于所选服务端实现支持的平台、架构和构建方式",
+    "system_requirements": {
+      "dependencies": [
+        "锁定可信实现；UDP 可达；TLS/证书；配置与安装依赖"
+      ],
+      "permissions": [
+        "安装目录写入权限与监听端口权限"
+      ],
+      "ports": [
+        "配置示例：8446（以当前发布配置为准）"
+      ],
+      "backend_types": [
+        "process"
+      ]
+    },
+    "limitations": [
+      "协议仓库不等于唯一官方服务端",
+      "若没有通过真实端到端测试，状态必须为暂不可用"
+    ],
+    "official": {
+      "project_url": "https://github.com/tuic-protocol/tuic",
+      "docs_url": "https://github.com/tuic-protocol/tuic",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/tuic-protocol/tuic"
+    },
+    "runtime_notes": "独立 K6 进程；未经验证不能显示已安装",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要协议": "TUIC v5",
+      "传输方式": "UDP / QUIC",
+      "认证方式": "TLS / UUID / 密码",
+      "运行方式": "独立服务"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "K7",
+    "slug": "wireguard",
+    "adapter_module": "wireguard",
+    "protocol_key": "wireguard",
+    "protocol_number": "07",
+    "runtime_type": "network_vpn",
+    "category": "native_vpn",
+    "display_name_zh": "WireGuard",
+    "display_name_en": "WireGuard",
+    "aliases": [
+      "WG"
+    ],
+    "summary_zh": "WireGuard 是现代化加密 VPN 技术，可在设备间建立三层虚拟 IP 隧道，支持远程访问、站点互联和服务器网关。Linux 可使用内核网络接口，亦可在符合权限条件时使用用户态实现，适合轻量化安全组网。",
+    "description_zh": "一套 K7 接口管理内核态 WireGuard 或 wireguard-go，不产生新的 K8；区分 inbound_gateway / outbound_peer，复用 HW-NET-1 的 IPAM、设备身份、出口池和安全策略。",
+    "use_cases": [
+      "个人 VPN",
+      "远程办公",
+      "站点互联",
+      "虚拟 IP 网关",
+      "上游 WireGuard 出口"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "WireGuard",
+        "direction": "inbound",
+        "transport": "UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://www.wireguard.com/quickstart/"
+      },
+      {
+        "name": "WireGuard",
+        "direction": "outbound",
+        "transport": "UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://www.wireguard.com/quickstart/"
+      }
+    ],
+    "protocol_notes": "WireGuard 三层隧道；UDP 封装；IPv4/IPv6 是隧道或承载网络地址族，不能表示 TCP VPN 传输",
+    "security": {
+      "encryption": "WireGuard 协议加密",
+      "authentication": "公私钥，可选预共享密钥",
+      "key_management": "客户端保管私钥，服务端按 HW-WG-1 管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "CAP_NET_ADMIN 或等效网络管理权限、TUN/内核支持、wireguard-tools、可达 UDP 端口、网段冲突预检"
+      }
+    ],
+    "platform_notes": "Linux 服务端内核态优先，可切换 wireguard-go；客户端 Android/iOS/macOS/Windows 兼容性需实测",
+    "system_requirements": {
+      "dependencies": [
+        "CAP_NET_ADMIN 或等效网络管理权限、TUN/内核支持、wireguard-tools、可达 UDP 端口、网段冲突预检"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "kernel_wireguard",
+        "wireguard_go"
+      ]
+    },
+    "limitations": [
+      "不自带公网出口国家池/DNS 防漏/应用分流",
+      "只提供隧道，须由 Router 网络管理补齐"
+    ],
+    "official": {
+      "project_url": "https://www.wireguard.com/",
+      "docs_url": "https://www.wireguard.com/quickstart/",
+      "license_id": "verify_release",
+      "license_source": "https://www.wireguard.com/"
+    },
+    "runtime_notes": "K7 内核态查接口/peer/握手/流量，用户态还查进程；独立入站/出口实例",
+    "adapter_status": "adapter_in_progress",
+    "technical_summary": {
+      "主要传输": "UDP",
+      "网络类型": "IPv4 / IPv6",
+      "认证方式": "公私钥",
+      "运行类型": "内核态 / 用户态"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "vpn-openvpn",
+    "slug": "vpn-openvpn",
+    "category": "native_vpn",
+    "display_name_zh": "OpenVPN",
+    "display_name_en": "OpenVPN",
+    "aliases": [],
+    "summary_zh": "OpenVPN 是成熟的跨平台 VPN 实现，提供基于 TLS 的加密认证和可配置的虚拟网络接口，支持多种远程接入与站点互联拓扑。它适合企业用户、旧设备兼容以及需要通过独立 VPN 服务端管理证书和客户端配置的场景。",
+    "description_zh": "独立 OpenVPN 服务器与客户端证书生命周期；可按宿主选择 TUN/TAP，但 TAP 桥接有额外网络复杂性和安全约束。",
+    "use_cases": [
+      "企业远程接入",
+      "跨平台 VPN",
+      "旧系统兼容",
+      "点到站点互联"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "OpenVPN",
+        "direction": "inbound",
+        "transport": "TCP / UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://openvpn.net/community-resources/"
+      },
+      {
+        "name": "OpenVPN",
+        "direction": "outbound",
+        "transport": "TCP / UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://openvpn.net/community-resources/"
+      }
+    ],
+    "protocol_notes": "OpenVPN VPN；常用 UDP 与可选 TCP 承载；TUN/TAP 按发行版和实际配置",
+    "security": {
+      "encryption": "TLS",
+      "authentication": "证书或账户（视配置）",
+      "key_management": "部署方维护 PKI 和证书撤销列表"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "TUN 设备、网络管理权限、证书/PKI、TCP/UDP 端口、NAT/路由规则"
+      }
+    ],
+    "platform_notes": "Linux 服务器；Windows/macOS/iOS/Android 客户端按官方支持版本测试",
+    "system_requirements": {
+      "dependencies": [
+        "TUN 设备、网络管理权限、证书/PKI、TCP/UDP 端口、NAT/路由规则"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "vpn-openvpn"
+      ]
+    },
+    "limitations": [
+      "TCP 承载可能引入 TCP-over-TCP 性能问题",
+      "TAP/桥接及企业认证集成需要专项审计"
+    ],
+    "official": {
+      "project_url": "https://openvpn.net/community/",
+      "docs_url": "https://openvpn.net/community-resources/",
+      "license_id": "verify_release",
+      "license_source": "https://openvpn.net/community/"
+    },
+    "runtime_notes": "独立服务实例、真实客户端会话与证书状态",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "OpenVPN",
+      "传输方式": "UDP / TCP",
+      "认证方式": "TLS / 证书",
+      "运行方式": "TUN / TAP"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "vpn-strongswan",
+    "slug": "vpn-strongswan",
+    "category": "native_vpn",
+    "display_name_zh": "strongSwan",
+    "display_name_en": "strongSwan",
+    "aliases": [],
+    "summary_zh": "strongSwan 是面向 IPsec/IKEv2 的 VPN 实现，支持证书认证、安全联盟协商和复杂的站点互联策略。它适合企业网关、移动设备使用系统内置 VPN 客户端，以及对身份认证、网络访问控制和 IPsec 策略有明确要求的场景。",
+    "description_zh": "使用 charon 及 swanctl/VICI 管理 IKEv2、CHILD_SA、证书和网络策略；不把 IKE 协商当普通代理会话或仅看进程是否存活。",
+    "use_cases": [
+      "IKEv2 远程 VPN",
+      "企业设备接入",
+      "站点互联",
+      "企业身份认证"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "IKEv2 / IPsec",
+        "direction": "inbound",
+        "transport": "UDP / ESP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://docs.strongswan.org/docs/latest/"
+      },
+      {
+        "name": "IKEv2 / IPsec",
+        "direction": "outbound",
+        "transport": "UDP / ESP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://docs.strongswan.org/docs/latest/"
+      }
+    ],
+    "protocol_notes": "IKEv2/IPsec；UDP 500/4500 是常见 IKE 与 NAT-T 端口，ESP 与网络路径按真实配置",
+    "security": {
+      "encryption": "IPsec 算法协商",
+      "authentication": "证书或 EAP",
+      "key_management": "以 SA 管理密钥生命周期"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "内核 IPsec/XFRM 或经验证替代后端、CAP_NET_ADMIN、证书、UDP 端口与路由权限"
+      }
+    ],
+    "platform_notes": "Linux 服务端优先；Windows/iOS/macOS 等系统内置 IKEv2 客户端视版本兼容",
+    "system_requirements": {
+      "dependencies": [
+        "内核 IPsec/XFRM 或经验证替代后端、CAP_NET_ADMIN、证书、UDP 端口与路由权限"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "vpn-strongswan"
+      ]
+    },
+    "limitations": [
+      "IKE/CHILD_SA 参数组合复杂",
+      "不自动等同 WireGuard",
+      "宿主权限和网络运营商环境可能限制 IPsec"
+    ],
+    "official": {
+      "project_url": "https://www.strongswan.org/",
+      "docs_url": "https://docs.strongswan.org/docs/latest/",
+      "license_id": "verify_release",
+      "license_source": "https://www.strongswan.org/"
+    },
+    "runtime_notes": "charon 服务+IKE_SA/CHILD_SA 与数据面状态",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "IKEv2 / IPsec",
+      "传输方式": "UDP / ESP",
+      "认证方式": "证书 / EAP",
+      "运行方式": "IKE / CHILD_SA"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "vpn-softether",
+    "slug": "vpn-softether",
+    "category": "native_vpn",
+    "display_name_zh": "SoftEther VPN",
+    "display_name_en": "SoftEther VPN",
+    "aliases": [],
+    "summary_zh": "SoftEther VPN 是多协议 VPN 软件，服务端提供虚拟交换及多种 VPN 接入模式，可覆盖其原生 SSL-VPN、OpenVPN 兼容及部分 IPsec 相关场景。适合需要兼容多类型客户端、网络桥接或混合远程接入方式的企业及个人。",
+    "description_zh": "通过 SoftEther VPN Server 的 Virtual Hub、用户管理、监听器及管理接口提供连接；必须把各兼容协议版本标成分别验证，而非一个服务就无条件全支持。",
+    "use_cases": [
+      "多协议 VPN 接入",
+      "虚拟桥接",
+      "企业远程访问",
+      "兼容旧设备"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "SoftEther SSL-VPN",
+        "direction": "inbound",
+        "transport": "TCP / TLS",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://www.softether.org/4-docs"
+      }
+    ],
+    "protocol_notes": "SoftEther 自有 SSL-VPN，OpenVPN 兼容、SSTP、L2TP/IPsec 等以锁定发行与配置验证",
+    "security": {
+      "encryption": "按接入协议使用 TLS 或 IPsec",
+      "authentication": "用户或证书",
+      "key_management": "按 Virtual Hub 和接入协议管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "官方可信发行包、服务端/管理端监听器、系统权限、桥接或 NAT 功能预检"
+      }
+    ],
+    "platform_notes": "Linux 服务端；Windows/macOS 等客户端/服务端角色以实际发行兼容性验证",
+    "system_requirements": {
+      "dependencies": [
+        "官方可信发行包、服务端/管理端监听器、系统权限、桥接或 NAT 功能预检"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "vpn-softether"
+      ]
+    },
+    "limitations": [
+      "多协议兼容不等于与各原生服务端配置和行为完全等价",
+      "虚拟桥接风险更高"
+    ],
+    "official": {
+      "project_url": "https://www.softether.org/",
+      "docs_url": "https://www.softether.org/4-docs",
+      "license_id": "verify_release",
+      "license_source": "https://www.softether.org/"
+    },
+    "runtime_notes": "SoftEther 独立服务、Virtual Hub/session/监听/流量",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "SoftEther SSL-VPN",
+      "传输方式": "TCP / TLS",
+      "认证方式": "账户 / 证书",
+      "运行方式": "Virtual Hub"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "vpn-ocserv",
+    "slug": "vpn-ocserv",
+    "category": "native_vpn",
+    "display_name_zh": "ocserv",
+    "display_name_en": "ocserv",
+    "aliases": [],
+    "summary_zh": "ocserv 是独立的 OpenConnect VPN 服务器，可提供面向员工或设备的远程安全接入服务，并支持用户认证、TLS 会话和 VPN 地址分配。它适合需要兼容 OpenConnect 客户端、集中管理访问权限及远程办公连接的组织。",
+    "description_zh": "提供面向 OpenConnect 协议的 VPN 入站、用户认证与会话管理；与 Cisco 产品的兼容性按具体版本/功能逐项核对。",
+    "use_cases": [
+      "企业远程办公",
+      "OpenConnect 客户端接入",
+      "用户认证和地址池"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "OpenConnect",
+        "direction": "inbound",
+        "transport": "TLS / DTLS",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://ocserv.gitlab.io/www/"
+      }
+    ],
+    "protocol_notes": "OpenConnect/AnyConnect 相关 SSL VPN 协议族；TCP/UDP(DTLS 等) 按服务器配置及客户端版本验证",
+    "security": {
+      "encryption": "TLS / DTLS",
+      "authentication": "账户或证书",
+      "key_management": "证书和身份后端由服务端管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "server",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "ocserv 软件、TUN、网络管理权限、TLS 证书、监听端口与 IPAM 规划"
+      }
+    ],
+    "platform_notes": "Linux 服务器；客户端 OpenConnect 生态按实际操作系统验证",
+    "system_requirements": {
+      "dependencies": [
+        "ocserv 软件、TUN、网络管理权限、TLS 证书、监听端口与 IPAM 规划"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "vpn-ocserv"
+      ]
+    },
+    "limitations": [
+      "不是所有 AnyConnect 专有功能都兼容",
+      "不同客户端及认证后端存在限制"
+    ],
+    "official": {
+      "project_url": "https://www.infradead.org/ocserv/",
+      "docs_url": "https://ocserv.gitlab.io/www/",
+      "license_id": "verify_release",
+      "license_source": "https://www.infradead.org/ocserv/"
+    },
+    "runtime_notes": "独立 ocserv 进程、会话数、隧道分配/流量",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "OpenConnect",
+      "传输方式": "TLS / DTLS",
+      "认证方式": "账户 / 证书",
+      "运行方式": "TUN"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "mesh-easytier",
+    "slug": "mesh-easytier",
+    "category": "mesh",
+    "display_name_zh": "EasyTier",
+    "display_name_en": "EasyTier",
+    "aliases": [],
+    "summary_zh": "EasyTier 是面向跨网络设备互联的去中心化组网软件，支持通过加密隧道、节点发现和 NAT 穿透形成虚拟网络。它适合家庭设备、NAS、服务器和小团队在不同互联网接入环境下互相访问，也可作为自建虚拟组网基础。",
+    "description_zh": "通过 EasyTier 自身节点、网络身份与隧道机制管理 Mesh；需区分公网可达、自建中继和中继回退状态，并记录真实网络路径。",
+    "use_cases": [
+      "家庭 NAS",
+      "跨地区局域网",
+      "移动设备访问内网",
+      "点对点 Mesh"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "EasyTier",
+        "direction": "inbound",
+        "transport": "TCP / UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://www.easytier.cn/"
+      },
+      {
+        "name": "EasyTier",
+        "direction": "outbound",
+        "transport": "TCP / UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://www.easytier.cn/"
+      }
+    ],
+    "protocol_notes": "EasyTier 组网与该实现支持的 TCP/UDP/WSS 等传输；按版本分别声明数据面协议能力",
+    "security": {
+      "encryption": "按锁定版本的加密设置",
+      "authentication": "网络身份",
+      "key_management": "网络密钥按组网成员管理"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "node",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "虚拟网络/TUN 权限、节点身份、穿透/中继网络条件与端口"
+      }
+    ],
+    "platform_notes": "Linux/Windows/macOS 及移动端支持度随各项目发行而变；服务端部署环境单独预检",
+    "system_requirements": {
+      "dependencies": [
+        "虚拟网络/TUN 权限、节点身份、穿透/中继网络条件与端口"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "mesh-easytier"
+      ]
+    },
+    "limitations": [
+      "NAT 穿透不保证必定点对点",
+      "某些路径可能依赖中继",
+      "跨平台能力不等于同一功能全有"
+    ],
+    "official": {
+      "project_url": "https://github.com/EasyTier/EasyTier",
+      "docs_url": "https://www.easytier.cn/",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/EasyTier/EasyTier"
+    },
+    "runtime_notes": "独立节点/peer/直连-中继状态、流量及主动 L3 检测",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "EasyTier",
+      "传输方式": "TCP / UDP",
+      "认证方式": "网络身份",
+      "运行方式": "直连 / 中继"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "mesh-nebula",
+    "slug": "mesh-nebula",
+    "category": "mesh",
+    "display_name_zh": "Nebula",
+    "display_name_en": "Nebula",
+    "aliases": [],
+    "summary_zh": "Nebula 是面向多主机环境的加密覆盖网络软件，可通过证书身份、Lighthouse 节点发现和主机访问规则建立安全 Mesh 网络。适合跨云服务器、企业内部主机及不同地域设备的互联，尤其重视身份和分段访问策略的部署。",
+    "description_zh": "使用 Nebula CA 签发证书、Lighthouse 辅助对等节点发现，数据平面直接通过隧道传输；配套实施证书续签/吊销与访问控制。",
+    "use_cases": [
+      "跨云 Mesh",
+      "企业服务器互联",
+      "分段访问",
+      "证书驱动身份管理"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "Nebula",
+        "direction": "inbound",
+        "transport": "UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://nebula.defined.net/docs/"
+      },
+      {
+        "name": "Nebula",
+        "direction": "outbound",
+        "transport": "UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://nebula.defined.net/docs/"
+      }
+    ],
+    "protocol_notes": "Nebula 自有覆盖网络；UDP 隧道；不是标准 WireGuard 或 OpenVPN 协议",
+    "security": {
+      "encryption": "加密隧道",
+      "authentication": "Nebula CA 与主机证书",
+      "key_management": "由组网方签发和管理证书"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "node",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "可信 Nebula 二进制、TUN、证书签发与时钟同步、Lighthouse 可达性"
+      }
+    ],
+    "platform_notes": "Linux/Windows/macOS 等按实际官方 release 和架构验证",
+    "system_requirements": {
+      "dependencies": [
+        "可信 Nebula 二进制、TUN、证书签发与时钟同步、Lighthouse 可达性"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "mesh-nebula"
+      ]
+    },
+    "limitations": [
+      "需维护 CA 和 Lighthouse",
+      "首次部署及证书管理复杂度高于简单点对点 VPN"
+    ],
+    "official": {
+      "project_url": "https://github.com/slackhq/nebula",
+      "docs_url": "https://nebula.defined.net/docs/",
+      "license_id": "verify_release",
+      "license_source": "https://github.com/slackhq/nebula"
+    },
+    "runtime_notes": "Lighthouse、peer、证书有效性、路由及丢包主动探测",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "Nebula",
+      "传输方式": "UDP",
+      "认证方式": "CA / 证书",
+      "运行方式": "Lighthouse"
+    }
+  },
+  {
+    "schema_version": "HW-COMP-1",
+    "component_id": "mesh-zerotier",
+    "slug": "mesh-zerotier",
+    "category": "mesh",
+    "display_name_zh": "ZeroTier",
+    "display_name_en": "ZeroTier",
+    "aliases": [],
+    "summary_zh": "ZeroTier 是软件定义虚拟网络系统，能够让不同网络中的设备加入受控的虚拟网络，支持成员授权与虚拟网络配置。它适合异地办公、设备访问、远程管理及跨网络局域网场景，但具体是否需要外部控制基础设施要明确提示。",
+    "description_zh": "管理 ZeroTier 节点客户端、网络加入/退出、成员授权与虚拟网络路由；如需自建控制器必须设计单独的控制面适配和权限边界。",
+    "use_cases": [
+      "远程办公",
+      "跨地区设备管理",
+      "虚拟局域网",
+      "受控成员网络"
+    ],
+    "protocol_capabilities": [
+      {
+        "name": "ZeroTier",
+        "direction": "inbound",
+        "transport": "UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://docs.zerotier.com/"
+      },
+      {
+        "name": "ZeroTier",
+        "direction": "outbound",
+        "transport": "UDP",
+        "version_constraint": "按锁定发行版本核验",
+        "capability_status": "unknown",
+        "verification": "unverified",
+        "tested_version": null,
+        "verified_at": null,
+        "source": "https://docs.zerotier.com/"
+      }
+    ],
+    "protocol_notes": "ZeroTier 自有虚拟网络协议与以太网/虚拟接口，不能误写成 WireGuard",
+    "security": {
+      "encryption": "加密覆盖网络",
+      "authentication": "节点身份与成员授权",
+      "key_management": "每个节点管理独立身份密钥"
+    },
+    "platform_support": [
+      {
+        "os": "Linux",
+        "arch": "detect",
+        "role": "node",
+        "status": "requires_probe",
+        "tested_version": null,
+        "prerequisites": "ZeroTier 组件、虚拟接口权限、网络 ID、成员授权和控制面访问条件"
+      }
+    ],
+    "platform_notes": "Linux 及多平台客户端按 ZeroTier 官方发行列表/版本校验",
+    "system_requirements": {
+      "dependencies": [
+        "ZeroTier 组件、虚拟接口权限、网络 ID、成员授权和控制面访问条件"
+      ],
+      "permissions": [
+        "网络接口、路由或服务管理权限，按实际后端检查"
+      ],
+      "ports": [
+        "按实际后端配置"
+      ],
+      "backend_types": [
+        "mesh-zerotier"
+      ]
+    },
+    "limitations": [
+      "部分场景依赖外部控制/发现服务",
+      "不能承诺全部无需第三方服务，需展示数据流与隐私边界"
+    ],
+    "official": {
+      "project_url": "https://www.zerotier.com/",
+      "docs_url": "https://docs.zerotier.com/",
+      "license_id": "verify_release",
+      "license_source": "https://www.zerotier.com/"
+    },
+    "runtime_notes": "节点 online/网络加入/成员授权及实际通达性探测",
+    "adapter_status": "catalog_only",
+    "technical_summary": {
+      "主要协议": "ZeroTier",
+      "传输方式": "UDP",
+      "认证方式": "网络身份",
+      "运行方式": "成员授权"
+    }
+  }
+]

@@ -183,6 +183,7 @@ def release(network, actor, lease_id, confirm):
         row = db.execute('SELECT * FROM net_ip_leases WHERE id=?', (lease_id,)).fetchone()
         if row is None or row['state'] not in HELD:
             raise NetError('NOT_FOUND', 'Lease was not found', 404, False)
+        network.wireguard.revoke_bound(db, lease_id=lease_id, actor=actor)
         pool = dict(db.execute('SELECT * FROM net_ip_pools WHERE id=?', (row['pool_id'],)).fetchone())
         _move(db, row, 'grace', iso(now + timedelta(seconds=pool['grace_seconds'])), now)
         sweep(db, now)

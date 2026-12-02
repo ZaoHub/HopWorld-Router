@@ -41,6 +41,7 @@
   <script src="v1-about.js" defer></script>
   <script src="v1-net.js" defer></script>
   <script src="v1-theme.js" defer></script>
+  <script src="v1-components.js" defer></script>
   <script src="v1.js" defer></script>
 </head>
 <body>
@@ -127,6 +128,7 @@
       <a href="#net-ip" data-v1-link="net-ip"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>虚拟 IP 管理</a>
       <a href="#net-egress" data-v1-link="net-egress"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19.1"/></svg>出口 IP 池</a>
       <a href="#net-policy" data-v1-link="net-policy"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/></svg>网络策略</a>
+      <a href="#net-quality" data-v1-link="net-quality"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>网络质量监测中心</a>
       <a href="#net-identity" data-v1-link="net-identity"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>网络身份监控</a>
       <a href="#settings" data-v1-link="settings"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>系统设置</a>
       <a href="#about" data-v1-link="about"><svg class="v1-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>关于</a>
@@ -181,6 +183,35 @@
       </div>
     </section>
     <section class="v1-view" data-v1-view="cores" hidden>
+      <section id="v1-component-catalog" aria-label="组件目录">
+        <div id="v1-component-counts" class="v1-metrics"></div>
+        <div class="card v1-component-controls">
+          <div id="v1-component-categories" class="v1-core-filters" role="group" aria-label="组件分类"></div>
+          <div class="v1-component-fields">
+            <label>搜索<input id="v1-component-query" type="search" placeholder="名称、协议或场景"></label>
+            <label>安装与运行<select id="v1-component-state"></select></label>
+            <label>适配状态<select id="v1-component-adapter"></select></label>
+            <label>平台<select id="v1-component-platform"></select></label>
+            <button class="secondary" id="v1-component-refresh" type="button">刷新</button>
+          </div>
+        </div>
+        <p id="v1-component-list-status" class="field-hint" role="status"></p>
+        <div id="v1-component-cards"></div>
+        <button id="v1-component-more" type="button" class="secondary" hidden>加载更多</button>
+      </section>
+      <section id="v1-component-detail" class="card" aria-labelledby="v1-component-detail-title" hidden>
+        <div class="v1-component-detail-head">
+          <a id="v1-component-back" class="secondary" href="#cores">返回组件目录</a>
+          <div><h2 id="v1-component-detail-title" tabindex="-1"></h2><p id="v1-component-detail-meta" class="field-hint"></p></div>
+        </div>
+        <p id="v1-component-evidence" class="field-hint"></p>
+        <div id="v1-component-tabs" class="v1-core-filters" role="tablist" aria-label="组件详情"></div>
+        <p id="v1-component-job-status" class="field-hint" role="status"></p>
+        <button id="v1-component-job-cancel" type="button" class="secondary" hidden>取消下载</button>
+        <div id="v1-component-tab-panel" role="tabpanel" tabindex="0"></div>
+      </section>
+      <details id="v1-component-legacy" class="card">
+        <summary>六内核运维与批量操作</summary>
       <div class="v1-cores-layout">
         <div class="v1-cores-main">
         <div id="v1-core-metrics" class="v1-metrics"></div>
@@ -231,6 +262,7 @@
         </div>
       </div>
       <p class="v1-core-tip"><strong>提示</strong>独立发布的内核分别使用自己的进程、端口和出口。Router 重启后会恢复已启用的内核。</p>
+      </details>
     </section>
     <dialog id="v1-core-wizard" class="v1-dialog" aria-labelledby="v1-core-wizard-title">
       <form method="dialog">
@@ -501,6 +533,7 @@
                 </select>
               </div>
               <div class="v1-node-actions">
+                <a href="#net-upstream-health">上游节点健康</a>
                 <button type="button" class="secondary" id="v1-node-probe-settings-open" aria-haspopup="dialog" aria-controls="v1-node-probe-settings">测试设置</button>
                 <div class="v1-menu">
                   <button class="secondary" type="button" data-menu-toggle aria-controls="v1-node-batch-menu" aria-haspopup="menu" aria-expanded="false">批量操作</button>
@@ -1237,17 +1270,10 @@
                   <h3>按文件增量更新</h3>
                   <p class="field-hint">检测 GitHub Main 最新提交与本地文件差异</p>
                 </div>
-                <div class="v1-update-file-actions">
-                  <button type="button" class="secondary" id="v1-update-check-files" aria-describedby="v1-update-files-status">检查文件</button>
-                  <button type="button" class="primary" id="v1-update-apply-files" hidden>应用增量</button>
-                </div>
+                <button type="button" class="secondary" id="v1-update-check-files"
+                  aria-haspopup="dialog" aria-controls="v1-update-diff">检查文件</button>
               </article>
             </div>
-            <details class="v1-update-diff" id="v1-update-diff" hidden>
-              <summary>文件差异预览</summary>
-              <ul id="v1-update-diff-list"></ul>
-              <p class="field-hint" id="v1-update-files-status" role="status"></p>
-            </details>
             <nav class="v1-update-footer" aria-label="更新中心功能">
               <button type="button" class="secondary" id="v1-update-history-open">更新记录</button>
               <button type="button" class="secondary" id="v1-update-rollback-open">版本回滚</button>
@@ -1347,9 +1373,13 @@
         </div>
       </form>
     </dialog>
+    <section class="v1-view" data-v1-view="net-wireguard" hidden><div id="v1-net-wireguard"></div></section>
     <section class="v1-view" data-v1-view="net-ip" hidden><div id="v1-net-ip"></div></section>
     <section class="v1-view" data-v1-view="net-egress" hidden><div id="v1-net-egress"></div></section>
     <section class="v1-view" data-v1-view="net-policy" hidden><div id="v1-net-policy"></div></section>
+    <section class="v1-view" data-v1-view="net-quality" hidden><div id="v1-net-quality"></div></section>
+    <section class="v1-view" data-v1-view="net-upstream-health" hidden><div id="v1-net-upstream-health"></div></section>
+    <section class="v1-view" data-v1-view="net-acceleration" hidden><div id="v1-net-acceleration"></div></section>
     <section class="v1-view" data-v1-view="net-identity" hidden><div id="v1-net-identity"></div></section>
     <section class="v1-view" data-v1-view="about" hidden>
       <section class="card v1-about-hero">
@@ -1616,6 +1646,21 @@
       </div>
     </div>
   </div>
+  <dialog class="v1-dialog v1-update-diff" id="v1-update-diff" aria-labelledby="v1-update-diff-title">
+    <form method="dialog">
+      <header><h2 id="v1-update-diff-title">文件差异预览</h2></header>
+      <div class="v1-core-profile-body">
+        <p class="field-hint" id="v1-update-file-commits" hidden></p>
+        <p class="field-hint" id="v1-update-files-status" role="status"></p>
+        <progress id="v1-update-files-progress" max="100" aria-label="文件更新进度" hidden></progress>
+        <ul id="v1-update-diff-list" hidden></ul>
+      </div>
+      <footer class="v1-actions v1-update-diff-actions">
+        <button type="submit" class="secondary" autofocus>关闭</button>
+        <button type="button" class="primary" id="v1-update-apply-files" hidden>应用增量并重启</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="v1-restart-screen" class="v1-restart-screen" aria-labelledby="v1-restart-title">
     <div class="v1-restart-content">
       <div class="v1-restart-spinner" id="v1-restart-spinner" aria-hidden="true"></div>

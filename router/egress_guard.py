@@ -165,3 +165,39 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+def wireguard_rules(interface, table, owner, leases):
+    """Guard only this K7 interface in its dedicated network namespace."""
+    interface_name(interface)
+    if not re.fullmatch(r'hwg_[0-9a-f]{10}', table) or not re.fullmatch(r'hopworld-k7:[0-9a-f]{32}', owner):
+        raise ValueError('Invalid WireGuard firewall owner')
+    sets, allow = [], []
+    for address, gateway, seconds in leases:
+        src, dst = ipaddress.ip_address(address), ipaddress.ip_address(gateway)
+        if src.version != dst.version or type(seconds) is not int or seconds <= 0:
+            raise ValueError('Invalid WireGuard lease')
+        family, addr_type, icmp = ('ip', 'ipv4_addr', 'icmp') if src.version == 4 else (
+            'ip6', 'ipv6_addr', 'icmpv6')
+        name = f'lease{len(sets)}'
+        sets.append(f'set {name} {{ type {addr_type}; flags timeout; elements = {{ {src} timeout {seconds}s }}; }}')
+        allow.append(f'iifname "{interface}" {family} saddr @{name} {family} daddr {dst} {icmp} type echo-request accept')
+    objects = '\n'.join(sets)
+    inputs = '\n'.join(allow)
+    return f'''add table inet {table}
+delete table inet {table}
+table inet {table} {{
+    comment "{owner}"
+    {objects}
+    chain input {{
+        type filter hook input priority filter; policy accept;
+        {inputs}
+        iifname "{interface}" counter drop
+    }}
+    chain forward {{
+        type filter hook forward priority filter; policy accept;
+        iifname "{interface}" counter drop
+        oifname "{interface}" counter drop
+    }}
+}}
+'''
