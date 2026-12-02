@@ -649,9 +649,12 @@ function renderRuntimeUpdate(runtime, {replaceChannelDraft = false} = {}) {
   }
   const box = $('#v1-update-releases');
   if (box) {
-    const releases = Array.isArray(runtime.releases) ? runtime.releases.filter(item => !item.active) : [];
-    box.hidden = !releases.length || !$('#v1-update-releases').dataset.open;
-    box.replaceChildren(...releases.slice(0, 8).map(item => {
+    const releases = Array.isArray(runtime.releases) ? runtime.releases.filter(item => !item.active).slice(0, 8) : [];
+    const releaseList = JSON.stringify(releases);
+    if (box.dataset.releases === releaseList) return;
+    box.dataset.releases = releaseList;
+    $('#v1-update-rollback-empty').textContent = releases.length ? '' : '暂无可以回滚的运行版本';
+    box.replaceChildren(...releases.map(item => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'secondary';
@@ -940,29 +943,26 @@ try {
     void runFileUpdate(pending);
   }
 } catch {}
-$('#v1-update-settings-open')?.addEventListener('click', () => {
-  const panel = $('#v1-update-settings-panel');
-  panel.hidden = !panel.hidden;
-});
+for (const id of ['v1-update-settings', 'v1-update-rollback']) {
+  const dialog = $('#' + id);
+  $('#' + id + '-open')?.addEventListener('click', () => dialog.showModal());
+  $('#' + id + '-close')?.addEventListener('click', () => dialog.close());
+}
 $('#v1-update-history-open')?.addEventListener('click', () => {
   location.hash = '#settings';
   $('#v1-updates-open')?.click();
 });
-$('#v1-update-rollback-open')?.addEventListener('click', () => {
-  const box = $('#v1-update-releases');
-  box.dataset.open = box.dataset.open === '1' ? '' : '1';
-  box.hidden = box.dataset.open !== '1' || !box.children.length;
-  if (box.hidden) note(box.children.length ? '已收起回滚列表' : '暂无可以回滚的运行版本');
-});
 $('#v1-update-releases')?.addEventListener('click', async event => {
   const id = event.target.closest('[data-rollback-id]')?.dataset.rollbackId;
   if (!id || !confirm(`确认回滚到 ${id}？服务将重启。`)) return;
+  const status = $('#v1-update-rollback-status');
+  status.textContent = '正在切换运行版本…';
   try {
     const result = await call('/api/v1/updates/runtime', {action: 'rollback', id});
     renderRuntimeUpdate(result.runtime);
-    note('已切换运行版本，请按需重启 Router');
+    status.textContent = '已切换运行版本，请按需重启 Router';
   } catch (error) {
-    note(error.message, {error: true});
+    status.textContent = error.message;
   }
 });
 $('#v1-update-migrate')?.addEventListener('click', async () => {

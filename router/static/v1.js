@@ -3207,6 +3207,9 @@
   }
   function leaveSettingsView() {
     settingsViewRevision++;
+    byId('v1-update-settings').close();
+    byId('v1-update-rollback').close();
+    byId('v1-update-settings-feedback').textContent = '';
     if (savedTrackingChannel) trackingChannel.value = savedTrackingChannel;
     if (savedSettings) fillSettingsDraft(savedSettings);
     else syncSettingsButtons();
@@ -3238,6 +3241,7 @@
     const dirty = managementSettingsChanged(readSettingsDraft()) || trackingChannelChanged();
     trackingChannel.disabled = savingSettings || !savedTrackingChannel;
     byId('v1-settings-save').disabled = savingSettings || !dirty;
+    byId('v1-update-settings-save').disabled = savingSettings || !dirty;
     byId('v1-settings-reset').disabled = !savedSettings || savingSettings;
   }
   function applyConsolePreferences(value) {
@@ -3280,6 +3284,9 @@
     button.addEventListener('click', () => showSettingsTab(button.dataset.settingsTab));
   }
   settingsForm.addEventListener('input', syncSettingsButtons);
+  byId('v1-update-settings').addEventListener('input', () => {
+    if (!savingSettings) byId('v1-update-settings-feedback').textContent = '';
+  });
   trackingChannel.addEventListener('change', syncSettingsButtons);
   document.addEventListener('tracking-channel-saved', () => {
     renderAppVersion(system?.version);
@@ -3298,9 +3305,11 @@
     const channel = trackingChannelChanged() ? trackingChannel.value : '';
     if (!saveManagement && !channel) return;
     const viewRevision = settingsViewRevision;
+    const feedback = event.submitter?.id === 'v1-update-settings-save'
+      ? byId('v1-update-settings-feedback') : settingsFeedback;
     savingSettings = true;
     syncSettingsButtons();
-    settingsFeedback.textContent = '正在保存…';
+    feedback.textContent = '正在保存…';
     try {
       if (saveManagement) {
         const saved = await persistManagementSettings(draft);
@@ -3309,9 +3318,9 @@
         renderDefaultProbeTarget(savedSettings.probe_target);
       }
       if (channel) await saveTrackingChannel(channel);
-      if (viewRevision === settingsViewRevision) settingsFeedback.textContent = '设置已保存';
+      if (viewRevision === settingsViewRevision) feedback.textContent = '设置已保存';
     } catch (error) {
-      if (viewRevision === settingsViewRevision) settingsFeedback.textContent = error.message;
+      if (viewRevision === settingsViewRevision) feedback.textContent = error.message;
       else note(error.message, {error: true});
     } finally {
       savingSettings = false;

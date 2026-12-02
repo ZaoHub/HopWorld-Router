@@ -955,10 +955,7 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-settings-actions > :is(button,a,select) { min-height: 34px; padding: 6px 11px; }
 .v1-settings-actions > select { width: auto; max-width: 100%; }
 .v1-settings-actions > a { display: inline-flex; align-items: center; border-radius: 7px; font-size: 12px; font-weight: 600; text-decoration: none; }
-.v1-settings-update-actions {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
-  padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--v1-border);
-}
+#v1-update-migrate { margin-top: 10px; }
 .v1-settings-update-feedback { display: grid; gap: 4px; margin-top: 8px; }
 .v1-settings-update-feedback .field-hint { margin: 0; overflow-wrap: anywhere; }
 .v1-settings-update-feedback .field-hint:empty { display: none; }
@@ -977,17 +974,18 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-update-version-value { margin: 0; font-size: 28px; line-height: 1.1; font-weight: 700; color: #f3f8ff; }
 .v1-update-action-card { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .v1-update-action-card .field-hint { margin: 0; }
-.v1-update-footer { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.v1-update-footer button { width: 100%; }
+.v1-update-footer { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.v1-update-footer > button { display: grid; place-items: center; min-height: 44px; padding: 0; }
 .v1-update-diff { margin: auto; }
 .v1-update-diff .field-hint { margin: 0; }
 .v1-update-diff ul { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .v1-update-diff progress { width: 100%; accent-color: #4ba8ff; }
 .v1-update-diff-actions { padding: 12px 16px; border-top: 1px solid var(--v1-border); justify-content: flex-end; }
-.v1-update-releases { display: grid; gap: 6px; margin-top: 10px; }
-.v1-update-releases button { justify-self: start; }
+.v1-update-releases { display: grid; gap: 6px; }
+#v1-update-rollback .v1-core-profile-body > :empty, #v1-update-settings-feedback:empty { display: none; }
+.v1-update-releases button { justify-self: start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .v1-update-version-grid, .v1-update-actions-grid, .v1-update-footer { grid-template-columns: 1fr; }
+  .v1-update-version-grid, .v1-update-actions-grid { grid-template-columns: 1fr; }
   .v1-update-action-card { grid-template-columns: 1fr; }
 }
 .v1-restart-screen[open] {
