@@ -2,7 +2,7 @@
   const byId = id => document.getElementById(id);
   const pages = {
     overview: ['首页', '运行概览'],
-    cores: ['内核管理', '管理代理内核的安装、配置、运行与日志'],
+    cores: ['内核管理', '浏览网络运行组件，管理代理内核的安装、配置与运行'],
     nodes: ['节点管理', '管理本地发布节点、订阅导入节点与统一域名映射',
       [['导入节点', 'manual-open'], ['添加订阅', 'add-source-open'], ['+ 新建节点', 'publish-core-open']]],
     subscriptions: ['订阅管理', '管理远程订阅源、自动获取、更新并导入代理节点', [['全部更新', 'batch-update'], ['测试全部节点', 'batch-probe'], ['添加订阅', 'add-source-open']]],
@@ -1267,9 +1267,10 @@
     void showProfileIpReadiness(fields.address_family.value, publicIPCertificate);
   }
 
-  async function openCoreProfile(core, publisher, instance = '') {
+  async function openCoreProfile(core, publisher, instance = '', componentId = '') {
     const request = ++profileRequest;
     profileCore = null;
+    profileForm.dataset.componentId = componentId;
     profileCertificate = null;
     profileDomains = [];
     profilePublisher = publisher;
@@ -1561,6 +1562,13 @@
     profileSubmit.disabled = true;
     profileStatus.textContent = profile.tls_mode === 'ip_acme' ? '正在检查或申请公网 IP 证书…' : '正在配置并启动内核…';
     try {
+      const componentId = profileForm.dataset.componentId;
+      if (componentId && window.hopworldComponents) {
+        await window.hopworldComponents.configure(componentId, profile, profileInstance, () => {
+          if (request === profileRequest) profileDialog.close();
+        });
+        return;
+      }
       const result = await call('/api/v1/cores/start', {id, profile, instance: profileInstance});
       if (result.system) renderSystem(result.system);
       if (request === profileRequest) profileDialog.close();
@@ -1576,6 +1584,12 @@
       }
     }
   });
+
+  window.hopworldComponentProfile = (item, instance) => {
+    const core = system?.cores?.find(row => row.id === item.slug) || {id: item.slug, name: item.display_name_en};
+    void openCoreProfile(core, undefined, instance, item.component_id);
+  };
+  window.hopworldComponentUpdated = () => { void loadSystem(); void refresh().catch(() => {}); };
 
   function coreNeedsDownload(core) {
     return !core.installed || (!core.version && core.status !== 'running');
@@ -4582,10 +4596,11 @@
   function route() {
     closeMenus();
     const requested = location.hash.slice(1);
-    const next = requested === 'ikev2-monitor' ? 'public' : Object.hasOwn(pages, requested) ? requested : 'overview';
+    const next = requested.startsWith('cores/') ? 'cores'
+      : requested === 'ikev2-monitor' ? 'public' : Object.hasOwn(pages, requested) ? requested : 'overview';
     if (page !== next && (page === 'overview' || next === 'overview' || page === 'nodes' || next === 'nodes')) hideOverviewSecrets();
+    if (page !== next && page === 'public' && relayEditing) setRelayEditing(false);
     if (page !== next) {
-      if (page === 'public' && relayEditing) setRelayEditing(false);
       if (page === 'settings') leaveSettingsView();
       for (const dialog of document.querySelectorAll('dialog[open]:not(#first-login-dialog)')) {
         if (dialog.querySelector('form:not([method="dialog"])')) dialog.close();
@@ -4619,15 +4634,17 @@
       button.dataset.v1Action = target;
       return button;
     }), ...(page === 'cores' ? coreHeadingButtons() : []));
-    byId('v1-heading-actions').hidden = page === 'traffic';
+    byId('v1-heading-actions').hidden = page === 'traffic' || requested.startsWith('cores/');
     byId('v1-traffic-ranges').hidden = page !== 'traffic';
     if (window.hopworldNet && page.startsWith('net-')) window.hopworldNet.show(page);
     if (page === 'traffic') renderTrafficDashboard(activeTraffic());
     else byId('v1-traffic-dates').close();
     if (page === 'traffic' || page === 'overview') scheduleTrafficPoll(0);
     if (page === 'cores' || page === 'nodes') {
-      if (page === 'cores') renderCores();
-      else renderNodes();
+      if (page === 'cores') {
+        renderCores();
+        window.hopworldComponents?.show(requested.split('/')[1] || '', Number(requested.split('/')[2] || 0));
+      } else renderNodes();
       void call('/api/v1/traffic').then(renderTraffic).catch(() => {});
     }
     if (page === 'subscriptions') renderSubscriptions();

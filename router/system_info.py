@@ -84,12 +84,14 @@ def _core_path(store, core_id, binary, configured):
     return path
 
 
-def core_inventory(store):
+def core_inventory(store, *, only=None):
     services = {'xray-core': store.xray, 'sing-box': store.singbox, 'hysteria2': getattr(store, 'hysteria', None)}
     profiles = store.independent_profiles() if hasattr(store, 'independent_profiles') else {}
     independent = getattr(store, 'independent', {})
     rows = []
     for core_id, name, binary, argument, protocols in CORES:
+        if only and core_id != only:
+            continue
         service = store.core_runtime(core_id, profiles) if independent else services.get(core_id)
         configured = (service.binary if service else None) or binary
         path = _core_path(store, core_id, binary, configured)

@@ -11,13 +11,16 @@ import re
 import shutil
 import tarfile
 import tempfile
+import time
 import threading
 import zipfile
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_BYTES = 80 * 1024 * 1024
+MAX_BINARY_BYTES = 96 * 1024 * 1024
 _ALLOWED_HOSTS = frozenset({
     'github.com', 'api.github.com', 'objects.githubusercontent.com',
     'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com',
@@ -240,7 +243,15 @@ def _download(opener, url, digest, data_path, meta_path, progress, job):
     if offset:
         headers['Range'] = f'bytes={offset}-'
     try:
-        response = opener(Request(url, headers=headers), 60)
+        try:
+            response = opener(Request(url, headers=headers), 60)
+        except HTTPError as error:
+            error.close()
+            if urlsplit(url).netloc != 'github.com' or error.code not in (403, 410, 618):
+                raise
+            # GitHub release redirects can be cached past the lifetime of their signed URL.
+            separator = '&' if '?' in url else '?'
+            response = opener(Request(f'{url}{separator}hw_retry={time.time_ns()}', headers=headers), 60)
     except OSError as exc:
         raise ValueError('无法下载安装包') from exc
     job.response = response
@@ -332,7 +343,8 @@ def _extract(blob, kind, wanted):
         payload = blob
     elif kind == 'gz':
         try:
-            payload = gzip.decompress(blob)
+            with gzip.GzipFile(fileobj=io.BytesIO(blob)) as archive:
+                payload = archive.read(MAX_BINARY_BYTES + 1)
         except (OSError, EOFError, gzip.BadGzipFile) as exc:
             raise ValueError('安装包无法解压') from exc
     elif kind == 'zip':
@@ -342,7 +354,7 @@ def _extract(blob, kind, wanted):
                 if not chosen:
                     raise ValueError('安装包里没有要安装的程序')
                 info = min(chosen, key=lambda item: len(Path(item.filename).parts))
-                if info.file_size > MAX_BYTES:
+                if info.file_size > MAX_BINARY_BYTES:
                     raise ValueError('安装包过大')
                 payload = archive.read(info)
         except (zipfile.BadZipFile, OSError) as exc:
@@ -357,15 +369,15 @@ def _extract(blob, kind, wanted):
                 if not chosen:
                     raise ValueError('安装包里没有要安装的程序')
                 member = min(chosen, key=lambda item: len(Path(item.name).parts))
-                if member.size > MAX_BYTES:
+                if member.size > MAX_BINARY_BYTES:
                     raise ValueError('安装包过大')
                 extracted = archive.extractfile(member)
-                payload = b'' if extracted is None else extracted.read(MAX_BYTES + 1)
+                payload = b'' if extracted is None else extracted.read(MAX_BINARY_BYTES + 1)
         except (tarfile.TarError, OSError) as exc:
             raise ValueError('安装包无法解压') from exc
     else:
         raise ValueError('安装包格式不受支持')
-    if not payload or len(payload) > MAX_BYTES:
+    if not payload or len(payload) > MAX_BINARY_BYTES:
         raise ValueError('安装包过大' if payload else '安装包是空的')
     return payload
 
@@ -404,7 +416,7 @@ def check_update(core_id, current, opener=None):
 
 
 def install_core(data_dir, core_id, opener=None, system=None, machine=None, progress=None, current=None, *,
-                 finalize_lock=None, check_finalize=None, check_binary=None):
+                 finalize_lock=None, check_finalize=None, check_binary=None, retain_previous=None):
     """Install one core under data_dir/bin. The bytes must match GitHub's asset digest."""
     def report(stage, received=0, total=0):
         if progress:
@@ -490,30 +502,84 @@ def install_core(data_dir, core_id, opener=None, system=None, machine=None, prog
             with (finalize_lock or nullcontext()):
                 if check_finalize and (reason := check_finalize()):
                     raise ValueError(reason)
-                previous = {}
-                applied = []
-                try:
-                    for name in payloads:
-                        destination = directory / name
-                        if destination.exists() or destination.is_symlink():
-                            previous[name] = stage / ('old-' + name)
-                            os.link(destination, previous[name], follow_symlinks=False)
-                        os.replace(stage / name, destination)
-                        applied.append(name)
-                except OSError:
-                    for name in reversed(applied):
-                        destination = directory / name
-                        if name in previous:
-                            os.replace(previous[name], destination)
-                        else:
-                            destination.unlink()
-                    raise
+                if job.cancel.is_set():
+                    raise _Cancelled()
+                if retain_previous:
+                    retain_previous(directory, stage, tuple(payloads))
+                _replace_binaries(directory, stage, payloads)
         _discard_files(*downloaded)
         if client_only:
             return {'id': core_id, 'version': tag, 'client_only': True, 'path': str(directory / client_spec[0])}
         return {'id': core_id, 'version': tag, 'path': str(directory / binary_name)}
     finally:
         _INSTALL_LOCK.release()
+
+
+def _replace_binaries(directory, stage, payloads):
+    previous = {}
+    applied = []
+    try:
+        for name in payloads:
+            destination = directory / name
+            if destination.exists() or destination.is_symlink():
+                previous[name] = stage / ('old-' + name)
+                os.link(destination, previous[name], follow_symlinks=False)
+            if (stage / name).exists():
+                os.replace(stage / name, destination)
+            else:
+                destination.unlink()
+            applied.append(name)
+    except OSError:
+        for name in reversed(applied):
+            destination = directory / name
+            if name in previous:
+                os.replace(previous[name], destination)
+            else:
+                destination.unlink()
+        raise
+
+
+def rollback_core(data_dir, core_id, backup, *, finalize_lock, check_finalize):
+    """Restore the managed files from a single recorded install transaction."""
+    if not _INSTALL_LOCK.acquire(blocking=False):
+        raise ValueError('已有内核正在安装')
+    try:
+        directory = bundled_binary(data_dir, core_id).parent
+        with finalize_lock:
+            check_finalize()
+            if directory.resolve() != Path(data_dir).resolve() / 'bin':
+                raise ValueError('安装目录无效')
+            if (backup.is_symlink() or backup.parent.is_symlink() or not backup.is_dir()
+                    or backup.parent.stat().st_mode & 0o077 or (backup / 'files.json').is_symlink()):
+                raise ValueError('回滚目录无效')
+            records = json.loads((backup / 'files.json').read_text())
+            allowed = {_BINARIES[core_id]}
+            if core_id in _CLIENTS:
+                allowed.add(_CLIENTS[core_id][0])
+            if not records or not set(records) <= allowed:
+                raise ValueError('回滚文件无效')
+            with tempfile.TemporaryDirectory(dir=directory, prefix='.rollback-') as folder:
+                stage = Path(folder)
+                for name, entry in records.items():
+                    target = directory / name
+                    if target.is_symlink() or file_digest(target) != entry['installed']:
+                        raise ValueError('安装文件已变化，请刷新并检查回滚版本')
+                    if entry['previous'] is not None:
+                        source = backup / name
+                        if source.is_symlink() or file_digest(source) != entry['previous']:
+                            raise ValueError('回滚文件未通过完整性校验')
+                        shutil.copy2(source, stage / name)
+                _replace_binaries(directory, stage, records)
+    finally:
+        _INSTALL_LOCK.release()
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return 'sha256:' + digest.hexdigest()
 
 
 def bundled_binary(data_dir, core_id):
