@@ -94,9 +94,21 @@ def probe(network, actor, node_id, device_id=None):
             if row is None:
                 raise NetError('NOT_FOUND', 'Egress node was not found', 404, False)
             node = dict(row)
+            if device_id:
+                from router.network.policy_engine import _active
+                _, rules = _active(db, device_id)
+                pool = db.execute('SELECT node_ids FROM net_egress_pools WHERE id=?',
+                                  (rules.get('egress_pool_id'),)).fetchone()
+                if (rules['route_mode'] != 'router_gateway' or pool is None
+                        or node_id not in json.loads(pool['node_ids']) or node['country_code'] != rules['country_code']):
+                    raise NetError('NOT_FOUND', 'Egress node was not found', 404, False)
         transport = network.probe_transport or builtin
         try:
-            raw = transport(network.store, node) if transport is builtin else transport(node)
+            raw = None
+            if transport is builtin and node['kind'] == 'remote_proxy':
+                raw = network.quality.egress_evidence(node['upstream_ref'])
+            if raw is None:
+                raw = transport(network.store, node) if transport is builtin else transport(node)
         except NetError:
             raise
         except (OSError, ValueError, TypeError):
@@ -104,14 +116,15 @@ def probe(network, actor, node_id, device_id=None):
         measured = classify(node, raw, local_addresses())
         now = network.now()
         with immediate(network.store) as db:
-            db.execute(
-                'INSERT INTO net_egress_probes(id, node_id, ts, observed_ip, ip_family, geo_source, country_code, '
-                'tcp_ok, udp_ok, rtt_ms, loss, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                (str(uuid.uuid4()), node_id, iso(now), measured['observed_ip'], measured['ip_family'],
-                 measured['geo_source'], measured['country_code'], int(measured['tcp_ok']), int(measured['udp_ok']),
-                 measured['rtt_ms'], measured['loss'], measured['reason']),
-            )
-            db.execute('UPDATE net_egress_nodes SET status=? WHERE id=?', (measured['status'], node_id))
+            if device_id is None:
+                db.execute(
+                    'INSERT INTO net_egress_probes(id, node_id, ts, observed_ip, ip_family, geo_source, country_code, '
+                    'tcp_ok, udp_ok, rtt_ms, loss, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (str(uuid.uuid4()), node_id, iso(now), measured['observed_ip'], measured['ip_family'],
+                     measured['geo_source'], measured['country_code'], int(measured['tcp_ok']), int(measured['udp_ok']),
+                     measured['rtt_ms'], measured['loss'], measured['reason']),
+                )
+                db.execute('UPDATE net_egress_nodes SET status=? WHERE id=?', (measured['status'], node_id))
             audit(db, now, actor, 'egress.probe', node_id, {
                 'status': measured['status'], 'reason': measured['reason'], 'evidence': _evidence(measured),
             })

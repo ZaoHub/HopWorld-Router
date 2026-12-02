@@ -18,6 +18,7 @@ LINKS = [
     ('net-ip', '虚拟 IP 管理', 'map-pin', 'M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z'),
     ('net-egress', '出口 IP 池', 'radio', 'M4.9 19.1C1 15.2 1 8.8 4.9 4.9'),
     ('net-policy', '网络策略', 'file', 'M15 12h-5'),
+    ('net-quality', '网络质量监测中心', 'activity', 'M3 12h4l3-7 4 14 3-7h4'),
     ('net-identity', '网络身份监控', 'users', 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'),
     ('settings', '系统设置', 'settings', 'M9.671 4.136a2.34 2.34 0 0 1 4.659 0'),
     ('about', '关于', 'info', '<path d="M12 16v-4"/>'),
