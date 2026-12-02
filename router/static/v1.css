@@ -1092,6 +1092,8 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-net-form .v1-net-check { display: flex; align-items: center; justify-content: flex-start; gap: 8px; }
 .v1-net-form .v1-net-check input { width: 16px; height: 16px; margin: 0; flex: none; }
 .v1-table .secondary { width: auto; min-height: 32px; padding: 0 10px; }
+.v1-net-members { display: grid; gap: 6px; }
+.v1-net-members .v1-checkbox { justify-content: flex-start; }
 .v1-net-form .v1-actions, .v1-net-form .v1-net-wide, .v1-net-status { grid-column: 1 / -1; }
 .v1-net-form .v1-actions > button { flex: none; width: auto; min-height: 36px; padding: 0 16px; }
 .v1-net-status { min-height: 1.4em; color: var(--v1-muted); }

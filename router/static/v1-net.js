@@ -135,8 +135,31 @@
     node.classList.add('is-error');
   }
 
+  function percent(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '—';
+    return `${(number * 100).toFixed(1)}%`;
+  }
+
+  function namedSelect(title, name, choices, emptyText) {
+    const select = element('select');
+    select.name = name;
+    choices.forEach(([value, text]) => {
+      const option = element('option', text);
+      option.value = value;
+      select.append(option);
+    });
+    placeholder(select, emptyText);
+    const wrap = element('label', title);
+    wrap.append(select);
+    return wrap;
+  }
+
   async function renderIp(root) {
     const data = await netCall('/api/v1/net/admin/ip-pools');
+    const devices = await netCall('/api/v1/net/admin/devices');
+    const networkName = id => ((data.networks || []).find(item => item.id === id) || {}).name;
+    const deviceName = id => ((devices.devices || []).find(item => item.id === id) || {}).name;
     const form = element('form', null, 'v1-net-form');
     form.append(
       field('名称', 'name', 'home'),
@@ -175,10 +198,10 @@
         submit.disabled = false;
       }
     });
-    const pools = table(['网段', '已用', '可用', '利用率', '冲突检查'], (data.pools || []).map(pool => [
-      pool.cidr, pool.used, pool.usable, pool.utilization, label(data.conflict_check),
+    const pools = table(['网络', '网段', '已用', '可用', '利用率', '冲突检查'], (data.pools || []).map(pool => [
+      networkName(pool.network_id), pool.cidr, pool.used, pool.usable, percent(pool.utilization), label(data.conflict_check),
     ]));
-    const leases = table(['地址', '状态', '静态', '证据', '到期', ''], (data.leases || []).map(lease => {
+    const leases = table(['地址', '设备', '状态', '静态', '证据', '到期', ''], (data.leases || []).map(lease => {
       const button = element('button', '释放', 'secondary');
       button.type = 'button';
       button.disabled = !['reserved', 'active', 'grace'].includes(lease.state);
@@ -188,12 +211,37 @@
         catch (error) { showError(status, error); return; }
         window.hopworldNet.show('net-ip');
       });
-      return [lease.address, label(lease.state), lease.is_static ? '是' : '否', '配置', lease.expires_at, button];
+      return [lease.address, deviceName(lease.device_id), label(lease.state), lease.is_static ? '是' : '否', '配置', lease.expires_at, button];
     }));
+    const staticForm = element('form', null, 'v1-net-form');
+    const eligible = (devices.devices || []).filter(item => item.assignment_kind === 'l3_tunnel' && item.status === 'active')
+      .map(item => [item.id, item.name]);
+    staticForm.append(namedSelect('设备', 'device_id', eligible, '还没有可绑定的三层设备'), field('静态地址', 'address', ''));
+    const bind = element('button', '绑定静态地址', 'primary');
+    bind.type = 'submit';
+    bind.disabled = !eligible.length;
+    const staticActions = element('div', null, 'v1-actions v1-net-wide');
+    const staticStatus = statusLine();
+    staticActions.append(bind);
+    staticForm.append(staticActions, staticStatus);
+    staticForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = Object.fromEntries(new FormData(staticForm));
+      if (!input.device_id || !input.address) return;
+      if (!await confirmDanger('绑定静态地址', `${input.address} 会固定给这台设备，不会因租期到期被回收。`)) return;
+      bind.disabled = true;
+      try {
+        await netCall('/api/v1/net/admin/static-leases', {device_id: input.device_id, address: input.address});
+        window.hopworldNet.show('net-ip');
+      } catch (error) {
+        showError(staticStatus, error);
+        bind.disabled = false;
+      }
+    });
     const poolCard = card('地址池');
     poolCard.append(form, pools);
     const leaseCard = card('租约', '释放前需要再次确认。固定地址不会因为租期到期被自动回收。');
-    leaseCard.append(leases);
+    leaseCard.append(staticForm, leases);
     root.replaceChildren(poolCard, leaseCard);
   }
 
@@ -233,8 +281,13 @@
         window.hopworldNet.show('net-egress');
       } catch (error) { showError(status, error); }
     });
+    const protocolOf = node => {
+      if (!node.upstream_ref) return '本地直连';
+      const upstream = (data.upstreams || []).find(item => item.id === node.upstream_ref);
+      return upstream && upstream.protocol ? upstream.protocol : '—';
+    };
     const nodes = table(
-      ['国家', '类型', '状态', 'IPv4/IPv6', 'TCP', 'UDP', '证据', '原因', ''],
+      ['国家', '协议', '类型', '状态', 'IPv4/IPv6', 'TCP', 'UDP', '最后检测', '证据', '原因', ''],
       (data.nodes || []).map(node => {
         const probe = element('button', '探测', 'secondary');
         probe.type = 'button';
@@ -245,8 +298,8 @@
         });
         const measured = node.measured || {};
         return [
-          node.country_code, label(node.kind), label(node.status), measured.ip_family,
-          measured.tcp_ok ? '是' : '否', measured.udp_ok ? '是' : '否',
+          node.country_code, protocolOf(node), label(node.kind), label(node.status), measured.ip_family,
+          measured.tcp_ok ? '是' : '否', measured.udp_ok ? '是' : '否', measured.ts,
           measured.evidence, measured.reason, probe,
         ];
       }),
@@ -262,18 +315,35 @@
     });
     const modeLabel = element('label', '失败模式');
     modeLabel.append(mode);
+    const members = element('div', null, 'v1-net-members v1-net-wide');
+    (data.nodes || []).forEach(node => {
+      const row = element('label', null, 'v1-checkbox');
+      const box = element('input');
+      box.type = 'checkbox';
+      box.name = 'node_id';
+      box.value = node.id;
+      box.checked = node.country_code === 'JP';
+      box.dataset.country = node.country_code;
+      row.append(box, document.createTextNode(` ${node.country_code} · ${label(node.kind)}`));
+      members.append(row);
+    });
+    if (!(data.nodes || []).length) members.append(element('p', '还没有出口节点，创建后的池里不会有成员。', 'v1-net-note'));
     const save = element('button', '创建出口池', 'primary');
     save.type = 'submit';
     const poolActions = element('div', null, 'v1-actions v1-net-wide');
     poolActions.append(save);
-    poolForm.append(modeLabel, poolActions);
+    poolForm.append(modeLabel, members, poolActions);
+    poolForm.country_code.addEventListener('input', () => {
+      const country = poolForm.country_code.value.trim().toUpperCase();
+      members.querySelectorAll('input').forEach(box => { box.checked = box.dataset.country === country; });
+    });
     poolForm.addEventListener('submit', async event => {
       event.preventDefault();
       const input = Object.fromEntries(new FormData(poolForm));
       if (input.failure_mode === 'allow_other_region' && !await confirmDanger(
         '允许跨地区容灾', '只有管理员和客户端都明确授权时，故障才可以离开原国家。默认不会跨国家，也不会改走直连。',
       )) return;
-      const selected = (data.nodes || []).filter(node => node.country_code === input.country_code).map(node => node.id);
+      const selected = new FormData(poolForm).getAll('node_id');
       try {
         await netCall('/api/v1/net/admin/egress-pools', {
           name: input.name,
@@ -316,10 +386,23 @@
       pool.append(option);
     });
     placeholder(pool, '还没有出口池');
-    form.append(element('label', '设备'), element('label', '出口池'));
+    const route = element('select');
+    route.name = 'route_mode';
+    [['router_gateway', '路由器网关'], ['client_direct', '客户端直连']].forEach(([value, text]) => {
+      const option = element('option', text);
+      option.value = value;
+      route.append(option);
+    });
+    const routeLabel = element('label', '路由方式');
+    routeLabel.append(route);
+    const cross = element('label', null, 'v1-checkbox v1-net-check v1-net-wide');
+    const crossBox = element('input');
+    crossBox.type = 'checkbox';
+    crossBox.name = 'allow_other_region';
+    cross.append(crossBox, document.createTextNode(' 允许跨地区容灾'));
+    form.append(element('label', '设备'), element('label', '出口池'), routeLabel, field('国家码', 'country_code', 'JP'), cross);
     form.children[0].append(device);
     form.children[1].append(pool);
-    form.append(field('国家码', 'country_code', 'JP'));
     const save = element('button', '发布新版本', 'primary');
     save.type = 'submit';
     const rollback = element('button', '回滚到上一版本', 'secondary');
@@ -336,13 +419,21 @@
       event.preventDefault();
       const input = Object.fromEntries(new FormData(form));
       const current = (data.devices || []).find(item => item.id === input.device_id);
+      if (input.route_mode === 'router_gateway' && !input.egress_pool_id) {
+        showError(status, new Error('路由器网关需要选择一个出口池'));
+        return;
+      }
+      const fallback = crossBox.checked ? 'allow_other_region' : 'same_region';
+      if (crossBox.checked && !await confirmDanger(
+        '允许跨地区容灾', '只有管理员和客户端都明确授权时，故障才可以离开原国家。默认不会跨国家，也不会改走直连。',
+      )) return;
       try {
         await netCall('/api/v1/net/admin/policies', {
           device_id: input.device_id,
           country_code: input.country_code,
-          egress_pool_id: input.egress_pool_id,
-          route_mode: 'router_gateway',
-          fallback: 'same_region',
+          egress_pool_id: input.egress_pool_id || null,
+          route_mode: input.route_mode,
+          fallback,
           expected_revision: current ? current.revision : undefined,
         });
         window.hopworldNet.show('net-policy');
@@ -356,13 +447,18 @@
       window.hopworldNet.show('net-policy');
     });
     const preview = table(
-      ['设备', '版本', '路由', '国家', '出口', '说明'],
-      (data.devices || []).map(item => [
-        item.name, item.revision, label(item.route_mode),
-        item.egress && item.egress.country_code,
-        item.egress && item.egress.evidence,
-        item.error ? (messages[item.error.code] || item.error.message) : '当前版本',
-      ]),
+      ['设备', '版本', '路由', '国家', '出口池', '容灾', '说明'],
+      (data.devices || []).map(item => {
+        const policy = item.policy || {};
+        const selection = policy.selection || {};
+        const poolName = ((egress.pools || []).find(pool => pool.id === selection.egress_pool_id) || {}).name;
+        return [
+          item.name, item.revision, label(policy.route_mode || item.route_mode),
+          selection.country_code || (item.egress && item.egress.country_code),
+          poolName, label(policy.fallback),
+          item.error ? (messages[item.error.code] || item.error.message) : '当前版本',
+        ];
+      }),
     );
     const policyCard = card('策略版本', '发布会生成新的版本号。没有设备时不能发布或回滚。');
     policyCard.append(form, preview);
@@ -382,7 +478,7 @@
       } catch (error) { showError(status, error); }
     });
     const rows = table(
-      ['设备', '平台', '状态', '地址', '地址证据', '出口', '出口证据', 'DNS', '最近在线', ''],
+      ['设备', '平台', '状态', '身份', '地址', '地址证据', '出口', '出口证据', 'DNS', '最近在线', ''],
       (data.devices || []).map(device => {
         const revoke = element('button', '撤销', 'secondary');
         revoke.type = 'button';
@@ -394,7 +490,7 @@
           window.hopworldNet.show('net-identity');
         });
         return [
-          device.name, device.platform, label(device.status), device.address, device.address_evidence,
+          device.name, device.platform, label(device.status), label(device.assignment_kind), device.address, device.address_evidence,
           device.egress && device.egress.observed_ip, device.egress && device.egress.evidence,
           label(device.dns), device.last_seen_at, revoke,
         ];
