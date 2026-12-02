@@ -143,9 +143,11 @@ def _apply_rules(db, device, rules, body, now):
     if missing_features(device, route_mode):
         raise NetError('CAPABILITY_UNSUPPORTED', 'Client is missing required features', 409, False)
     last = parse_iso(rules['last_switch_at']) if rules.get('last_switch_at') else None
+    for flag in ('require_udp', 'require_ipv6'):
+        updated[flag] = body.get(flag, rules.get(flag, False))
     chosen = choose_nodes(
         _nodes(db), {**pool, 'failure_mode': fallback}, country, rules.get('node_id'), last, now,
-        body.get('require_udp', False), body.get('require_ipv6', False),
+        updated['require_udp'], updated['require_ipv6'],
     )
     updated['country_code'] = country
     updated['egress_pool_id'] = pool['id']
@@ -158,7 +160,9 @@ def _apply_rules(db, device, rules, body, now):
 
 def _unchanged(rules, updated):
     keys = ('route_mode', 'country_code', 'egress_pool_id', 'node_id', 'fallback', 'last_switch_at', 'allow_other_region')
-    if all(updated.get(key) == rules.get(key) for key in keys):
+    capability_flags = ('require_udp', 'require_ipv6')
+    if (all(updated.get(key) == rules.get(key) for key in keys)
+            and all(updated.get(flag, False) == rules.get(flag, False) for flag in capability_flags)):
         return rules
     return updated
 
@@ -168,7 +172,7 @@ def _pin_previous(db, device, rules, now):
     last = parse_iso(rules['last_switch_at']) if rules.get('last_switch_at') else None
     choose_nodes(
         _nodes(db), {**pool, 'failure_mode': 'block'}, rules.get('country_code'), rules.get('node_id'),
-        last, now, False, False,
+        last, now, rules.get('require_udp', False), rules.get('require_ipv6', False),
     )
     if missing_features(device, 'router_gateway'):
         raise NetError('CAPABILITY_UNSUPPORTED', 'Client is missing required features', 409, False)

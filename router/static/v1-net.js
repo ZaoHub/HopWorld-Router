@@ -4,6 +4,9 @@
     'net-egress': 'v1-net-egress',
     'net-policy': 'v1-net-policy',
     'net-identity': 'v1-net-identity',
+    'net-quality': 'v1-net-quality',
+    'net-upstream-health': 'v1-net-upstream-health',
+    'net-acceleration': 'v1-net-acceleration',
   };
   const messages = {
     EGRESS_UNAVAILABLE: '所选地区没有已验证的可达出口',
@@ -19,6 +22,8 @@
     BAD_REQUEST: '请求无效',
     NOT_FOUND: '没有找到对应记录',
     UPSTREAM_UNSUPPORTED: '上游不可用',
+    QUALITY_DISABLED: '监测或此上游节点已停用',
+    PROBE_RATE_LIMITED: '节点仍在冷却或检测队列已满',
   };
   const labels = {
     local_direct: '本地直连', remote_proxy: '远程代理', wireguard_peer: 'WireGuard', remote_gateway: '远程网关',
@@ -362,6 +367,9 @@
       ['名称', '国家', '失败模式', '节点数'],
       (data.pools || []).map(pool => [pool.name, pool.country_code, label(pool.failure_mode), (pool.node_ids || []).length]),
     ));
+    const records = element('a', '出口调度记录');
+    records.href = '#net-acceleration';
+    nodeCard.append(records);
     root.replaceChildren(nodeCard, poolCard);
   }
 
@@ -503,7 +511,386 @@
     root.replaceChildren(identityCard);
   }
 
-  const renderers = {'net-ip': renderIp, 'net-egress': renderEgress, 'net-policy': renderPolicy, 'net-identity': renderIdentity};
+  const qualityApi = '/api/v1/net/admin/quality';
+  const statusLabels = {
+    unknown: '未知', probing: '检测中 / 样本不足', healthy: '健康', degraded: '降级',
+    unavailable: '不可用', recovering: '恢复观察', disabled: '已停用', unsupported: '暂不支持',
+    auth_failed: '鉴权失败', stale: '已过期', success: '成功', failed: '失败', missing: '缺测或不可测',
+  };
+  const segmentLabels = {
+    router_to_upstream: 'L1 · Router → 上游入口',
+    proxy_handshake: 'L2 · 指定代理通道',
+    proxy_to_trusted_target: 'L3 · 代理 → 受控 HTTPS 目标',
+    proxy_to_trusted_udp: 'L3 · 代理 → 受控 UDP 回显',
+  };
+  const qualityWindows = {'5min': '5 分钟', '1h': '1 小时', '24h': '24 小时', '7d': '7 天', '30d': '30 天'};
+  const confidenceLabels = {low: '低', medium: '中', high: '高', insufficient_data: '样本不足'};
+  const qualityDate = value => value ? new Date(value).toLocaleString() : '—';
+  const number = value => Number.isFinite(value) ? value.toFixed(1) : '—';
+  const ratio = value => Number.isFinite(value) ? (100 * value).toFixed(1) + '%' : '—';
+  const capability = value => value == null ? '未知' : value ? '可用' : '不可用';
+  const qualitySettings = {
+    interval_seconds: '探测间隔（秒）', ttl_seconds: '样本有效期（秒）', rtt_limit_ms: 'P95 上限（毫秒）',
+    jitter_limit_ms: '抖动上限（毫秒）', timeout_limit: '超时率上限（0–1）', success_min: '成功率下限（0–1）',
+    minimum_gain: '最小评分差', cooldown_seconds: '切换冷却（秒）', max_switches: '15 分钟内最大优化切换次数',
+  };
+
+  function qualitySelect(label, name, options) {
+    const wrap = element('label', label);
+    const select = element('select');
+    select.name = name;
+    for (const [value, title] of Object.entries(options)) {
+      const option = element('option', title);
+      option.value = value;
+      select.append(option);
+    }
+    wrap.append(select);
+    return wrap;
+  }
+
+  function qualityButton(label, action) {
+    const button = element('button', label, 'secondary');
+    button.type = 'button';
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function qualityStatus() {
+    const status = statusLine();
+    status.setAttribute('role', 'status');
+    return status;
+  }
+
+  async function renderQuality(root) {
+    const data = await netCall(qualityApi + '/summary');
+    const overview = card('路径观测', '本机 Router 探针按链路分段记录。样本超出有效期后转为过期。');
+    const toolbar = element('div', null, 'v1-quality-actions');
+    const upstreamLink = element('a', '查看上游节点健康');
+    upstreamLink.href = '#net-upstream-health';
+    toolbar.append(qualityButton('刷新', () => window.hopworldNet.show('net-quality')), upstreamLink);
+    overview.append(toolbar, table(['节点状态', '节点数'],
+      Object.entries(data.statuses).map(([state, count]) => [statusLabels[state] || state, count])),
+      table(['探测段', '结果', '路径数'],
+        data.segments.map(item => [segmentLabels[item.segment], statusLabels[item.outcome] || item.outcome, item.count])),
+      element('p', '汇总时间 ' + qualityDate(data.as_of), 'v1-net-note'));
+    if (data.paths.length) overview.append(table(['监测路径', '阶段 / 地址族', 'P50 / P95（ms）', '抖动（ms）',
+      '探测超时率', 'UDP 回显丢包率', '评分', '最近检测'], data.paths.map(path => {
+      const metrics = path.metrics;
+      return [path.title, segmentLabels[metrics.segment] + ' / ' + (metrics.ip_family || '未知'),
+        [metrics.rtt_p50_ms, metrics.rtt_p95_ms].map(number).join(' / '), number(metrics.jitter_ms),
+        ratio(metrics.probe_timeout_ratio), ratio(path.udp_metrics?.packet_loss_ratio),
+        number(metrics.score), qualityDate(metrics.observed_at)];
+    })));
+
+    const settings = card('监测与调度设置', data.config.target_configured ?
+      '受控 HTTPS 回显端点已配置。' : '服务尚未配置受控 HTTPS 回显端点，定时探测暂停。');
+    if (data.config.udp_target_configured) settings.append(element('p', '受控 UDP 回显端点已配置。', 'v1-net-note'));
+    settings.append(element('p', 'L3 网关数据面尚未接入，当前可查看调度建议。', 'v1-net-note'));
+    const form = element('form', null, 'v1-net-form');
+    for (const [key, label] of Object.entries({enabled: '开启上游健康监测', auto_switch_enabled: '授权智能自动切换'})) {
+      const wrap = element('label', null, 'v1-net-check');
+      const box = element('input');
+      box.type = 'checkbox';
+      box.name = key;
+      box.checked = data.config[key];
+      wrap.append(box, document.createTextNode(label));
+      form.append(wrap);
+    }
+    for (const [key, label] of Object.entries(qualitySettings)) {
+      const wrap = field(label, key, data.config[key], 'number');
+      const input = wrap.querySelector('input');
+      input.required = true;
+      input.step = ['timeout_limit', 'success_min'].includes(key) ? '0.01' : '1';
+      form.append(wrap);
+    }
+    const status = qualityStatus();
+    const save = element('button', '保存设置', 'primary');
+    save.type = 'submit';
+    form.append(save, status);
+    let revision = data.config.revision;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      save.disabled = true;
+      status.classList.remove('is-error');
+      try {
+        const payload = {revision};
+        for (const key of Object.keys(qualitySettings)) payload[key] = form.elements[key].valueAsNumber;
+        for (const key of ['enabled', 'auto_switch_enabled']) payload[key] = form.elements[key].checked;
+        const config = await netCall(qualityApi + '/config', payload, 'PUT');
+        revision = config.revision;
+        status.textContent = '已保存';
+      } catch (error) { showError(status, error); }
+      finally { save.disabled = false; }
+    });
+    settings.append(form);
+    root.replaceChildren(overview, settings);
+  }
+
+  async function renderUpstreamHealth(root) {
+    const board = card('上游节点列表', '当前指标使用最近 15 分钟的可比样本。所选时间范围应用于详情趋势。');
+    const form = element('form', null, 'v1-net-form');
+    const range = qualitySelect('时间范围', 'range', qualityWindows);
+    range.querySelector('select').value = '1h';
+    form.append(field('搜索名称', 'q', '', 'search'), field('配置国家', 'country', ''),
+      field('来源标识', 'source', ''),
+      qualitySelect('协议', 'protocol', {'': '全部', vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', ss: 'Shadowsocks',
+        hysteria2: 'Hysteria 2', hy2: 'Hysteria 2 (hy2)', tuic: 'TUIC', http: 'HTTP', https: 'HTTPS', socks: 'SOCKS', socks5: 'SOCKS5', anytls: 'AnyTLS'}),
+      qualitySelect('探测内核', 'core', {'': '全部', 'xray-core': 'Xray', 'sing-box': 'sing-box', mihomo: 'mihomo',
+        hysteria2: 'Hysteria 2', 'shadowsocks-rust': 'shadowsocks-rust', 'tuic-server': 'TUIC'}),
+      qualitySelect('状态', 'status', {'': '全部', ...Object.fromEntries(Object.entries(statusLabels).slice(0, 10))}),
+      qualitySelect('排序', 'sort', {'': '默认', rtt_ms: '延迟', jitter_ms: '抖动', packet_loss_ratio: '真实丢包率', score: '评分'}),
+      range);
+    const submit = element('button', '筛选 / 刷新', 'primary');
+    submit.type = 'submit';
+    form.append(submit);
+    const results = element('div');
+    const detail = element('div');
+    const status = qualityStatus();
+    board.append(form, status, results);
+    root.replaceChildren(board, detail);
+    let request = 0;
+    async function page(offset = 0) {
+      const requestId = ++request;
+      const query = new URLSearchParams(Object.entries(Object.fromEntries(new FormData(form))).filter(([, value]) => value));
+      const window = query.get('range');
+      query.set('limit', '20');
+      query.set('offset', String(offset));
+      status.classList.remove('is-error');
+      status.textContent = '正在读取节点…';
+      try {
+        const data = await netCall(qualityApi + '/upstreams?' + query);
+        if (requestId !== request) return;
+        const grid = table(['节点 / 来源', '配置 / 实测国家', '内核 / 协议', '延迟 / P50 / P95（ms）',
+          '抖动（ms）', 'UDP 回显丢包率', '探测超时率', '连接 / HTTPS 成功率', 'TCP / UDP / IP',
+          '评分 / 置信度', '状态 / 检测时间'], data.upstreams.map(row => {
+          const m = row.metrics;
+          const checking = qualityButton('详情', () => renderUpstreamDetail(detail, row.node_id, window));
+          checking.setAttribute('aria-label', row.title + '的详情');
+          const identity = element('div', null, 'v1-quality-node');
+          identity.append(element('strong', row.title),
+            element('small', row.sources.map((name, index) => name + ' [' + row.source_ids[index] + ']').join('、')), checking);
+          return [
+            identity,
+            (row.egresses.map(egress => egress.country_code).join('、') || '—') + ' / ' + (row.exit.verified_country_code || '未知'),
+            (row.core || '—') + ' / ' + row.protocol,
+            [m.rtt_ms, m.rtt_p50_ms, m.rtt_p95_ms].map(number).join(' / '),
+            number(m.jitter_ms) + (Number.isFinite(m.jitter_ms) ? (m.measurement_layer === 'application' ? ' · 应用层' : ' · 连接层') : ''),
+            ratio(row.udp_metrics?.packet_loss_ratio), ratio(m.probe_timeout_ratio),
+            ratio(m.connect_success_ratio) + ' / ' + ratio(m.http_success_ratio),
+            capability(row.tcp_ok) + ' / ' + capability(row.udp_ok) + ' / ' + (m.ip_family || '未知'),
+            number(m.score) + ' / ' + confidenceLabels[m.confidence],
+            (statusLabels[row.status] || row.status) + ' · ' + qualityDate(row.last_checked_at),
+          ];
+        }));
+        grid.tabIndex = 0;
+        grid.setAttribute('aria-label', '上游监测结果，可横向滚动');
+        const nav = element('div', null, 'v1-quality-actions');
+        if (offset) nav.append(qualityButton('上一页', () => page(Math.max(0, offset - 20))));
+        if (offset + 20 < data.total) nav.append(qualityButton('下一页', () => page(offset + 20)));
+        results.replaceChildren(grid, nav);
+        status.textContent = data.total ? '显示 ' + (offset + 1) + '–' + Math.min(offset + 20, data.total) + '，共 ' + data.total + ' 个节点' : '暂无匹配节点';
+      } catch (error) { if (requestId === request) showError(status, error); }
+    }
+    form.addEventListener('submit', event => { event.preventDefault(); page(); });
+    await page();
+  }
+
+  function qualityTrend(points, field, label, format) {
+    const figure = element('figure', null, 'v1-quality-trend');
+    figure.append(element('figcaption', label));
+    const values = points.map(point => field === 'rtt_p50_ms' ? point[field] ?? point.rtt_ms : point[field]);
+    const present = values.filter(Number.isFinite);
+    if (!present.length) {
+      figure.append(element('p', '缺测'));
+      return figure;
+    }
+    const canvas = element('canvas');
+    canvas.width = 400;
+    canvas.height = 100;
+    const first = points[0].started_at;
+    const last = points.at(-1).started_at;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', label + '，观测 ' + present.length + ' 个时间窗，范围 ' +
+      format(Math.min(...present)) + ' 到 ' + format(Math.max(...present)));
+    const context = canvas.getContext('2d');
+    const max = Math.max(...present, 0.01);
+    const start = new Date(first).getTime(), duration = Math.max(new Date(last).getTime() - start, 1);
+    context.strokeStyle = context.fillStyle = getComputedStyle(canvas).color || '#5379c9';
+    context.lineWidth = 2;
+    let previous = null;
+    points.forEach((point, index) => {
+      if (!Number.isFinite(values[index])) { previous = null; return; }
+      const at = new Date(point.started_at).getTime();
+      const x = 8 + 384 * (at - start) / duration;
+      const y = 92 - 84 * values[index] / max;
+      if (previous && at - previous[2] <= (point.window_seconds || 60) * 2000) {
+        context.beginPath();
+        context.moveTo(previous[0], previous[1]);
+        context.lineTo(x, y);
+        context.stroke();
+      }
+      context.fillRect(x - 2, y - 2, 4, 4);
+      previous = [x, y, at];
+    });
+    figure.append(canvas, element('p', qualityDate(first) + ' – ' + qualityDate(last), 'v1-net-note'));
+    return figure;
+  }
+
+  async function renderUpstreamDetail(root, nodeId, range) {
+    const url = qualityApi + '/upstreams/' + encodeURIComponent(nodeId);
+    const pane = element('div');
+    const status = qualityStatus();
+    status.textContent = '正在读取详情…';
+    pane.append(status);
+    root.replaceChildren(pane);
+    try {
+      const [node, events] = await Promise.all([netCall(url), netCall(url + '/events?limit=20')]);
+      if (!pane.isConnected) return;
+      const section = card(node.title, '分段证据以最新一次检测为准。历史趋势按探针、阶段、出口路径和地址族分开。');
+      const actions = element('div', null, 'v1-quality-actions');
+      const run = qualityButton('立即检测', async () => {
+        run.disabled = true;
+        try {
+          const {task_id} = await netCall(url + '/probe', {});
+          for (let i = 0; i < 45 && pane.isConnected && !root.closest('[data-v1-view]')?.hidden; i++) {
+            const job = await netCall(qualityApi + '/probes/' + encodeURIComponent(task_id));
+            if (job.status === 'done' || job.status === 'failed') {
+              await renderUpstreamDetail(root, nodeId, range);
+              return;
+            }
+            status.textContent = job.status === 'running' ? '检测中…' : '已排队…';
+            await new Promise(resolve => setTimeout(resolve, 2000));
+          }
+          status.textContent = '任务仍可在详情中查看。';
+        } catch (error) { showError(status, error); }
+        finally { run.disabled = false; }
+      });
+      run.disabled = !node.enabled;
+      actions.append(run, qualityButton('关闭详情', () => pane.remove()));
+      section.append(actions, status, table(['状态', 'IPv4 出口', 'IPv6 出口', '实测国家', '核验时间'],
+        [[statusLabels[node.status] || node.status, node.exit.observed_exit_ipv4, node.exit.observed_exit_ipv6,
+          node.exit.verified_country_code || '未知', qualityDate(node.exit.verified_at)]]),
+        table(['链路阶段', '入口 IP', '地址族', '耗时（ms）', '结果', '指定出站已验证'],
+          node.stages.map(stage => [segmentLabels[stage.segment], stage.entry_ip, stage.ip_family, number(stage.rtt_ms),
+            stage.success ? '成功' : stage.error_code, stage.route_verified ? '是' : '—'])));
+      const trends = card('质量趋势', '绿为成功，黄为降级，红为失败，灰为缺测。应用层超时率与 UDP 回显丢包率各自记录。');
+      const history = new Map([...node.history_paths, ...node.stages].map(stage => [stage.path_id, stage]));
+      const paths = Object.fromEntries([...history.values()].map(stage => [stage.path_id,
+        segmentLabels[stage.segment] + ' · ' + (stage.ip_family || '地址族未知') + ' · ' + qualityDate(stage.started_at)]));
+      const pathField = qualitySelect('链路', 'path', paths);
+      const select = pathField.querySelector('select');
+      if (node.path_id) select.value = node.path_id;
+      const plots = element('div');
+      let version = 0;
+      async function readSeries(offset = 0) {
+        const reading = ++version;
+        const file = await netCall(url + '/series?' + new URLSearchParams({range, path_id: select.value, limit: '24', offset}));
+        if (reading !== version) return;
+        const points = file.points;
+        const graphs = element('div', null, 'v1-quality-charts');
+        plots.replaceChildren(qualityTimeline(points, file.resolution_seconds), graphs);
+        const series = [
+          ['rtt_p50_ms', '延迟 / P50（ms）', number], ['rtt_p95_ms', 'P95 延迟（ms）', number],
+          ['jitter_ms', '抖动（ms）', number], ['packet_loss_ratio', '真实丢包率', ratio],
+          ['probe_timeout_ratio', '探测超时率', ratio], ['connect_success_ratio', '连接成功率', ratio],
+        ];
+        for (const [key, label, formatter] of series) graphs.append(qualityTrend(points, key, label, formatter));
+        plots.append(table(['时间', '结果', '测量层', '样本数', 'P50（ms）', 'P95（ms）', '抖动（ms）', '超时率'],
+          points.map(point => [
+            qualityDate(point.started_at), qualityTimelineStatus(point),
+            {application: '应用层', connection: '连接层', transport: '传输层'}[point.measurement_layer], point.sample_count,
+            number(point.rtt_p50_ms ?? point.rtt_ms), number(point.rtt_p95_ms), number(point.jitter_ms), ratio(point.probe_timeout_ratio),
+          ])));
+        const pages = element('div', null, 'v1-quality-actions');
+        const read = start => readSeries(start).catch(error => showError(status, error));
+        if (offset) pages.append(qualityButton('较新窗口', () => read(Math.max(0, offset - 24))));
+        if (file.has_more) pages.append(qualityButton('较早窗口', () => read(offset + 24)));
+        plots.append(pages);
+      }
+      select.addEventListener('change', () => readSeries().catch(error => showError(status, error)));
+      status.textContent = node.pending_task_id ? '检测任务处理中' : '';
+      const records = card('检测与诊断记录', '这里显示该节点的管理员检测记录。');
+      records.append(table(['时间', '事件', '操作者'], events.events.map(event =>
+        [qualityDate(event.ts), event.action, event.actor])));
+      if (select.options.length) {
+        trends.append(pathField, plots);
+        await readSeries();
+      } else {
+        trends.append(element('p', '暂无可用趋势'));
+      }
+      pane.replaceChildren(section, trends, records);
+      section.querySelector('h2').tabIndex = -1;
+      section.querySelector('h2').focus();
+    } catch (error) { showError(status, error); }
+  }
+
+  function qualityTimelineStatus(point) {
+    const state = point.status || (point.success ? 'success' : point.rtt_ms == null && [
+      'unsupported', 'udp_unsupported', 'udp_unverified', 'core_unavailable', 'target_not_configured', 'core_start_failed',
+    ].includes(point.error_code) ? 'missing' : 'failed');
+    const label = element('span', statusLabels[state] || state, 'v1-quality-state');
+    label.dataset.state = state;
+    return label;
+  }
+
+  function qualityTimeline(points, resolution) {
+    const bar = element('div', null, 'v1-quality-timeline');
+    if (!resolution || !points.length) return bar;
+    bar.setAttribute('role', 'list');
+    bar.setAttribute('aria-label', '历史质量时间窗');
+    const latest = Date.parse(points.at(-1).started_at);
+    const windows = new Map(points.map(point => [Date.parse(point.started_at), point]));
+    for (let index = 23; index >= 0; index--) {
+      const date = latest - index * resolution * 1000;
+      const marker = qualityTimelineStatus(windows.get(date) || {status: 'missing'});
+      const label = qualityDate(new Date(date).toISOString()) + ' · ' + marker.textContent;
+      marker.textContent = '';
+      marker.title = label;
+      marker.setAttribute('role', 'listitem');
+      marker.setAttribute('aria-label', label);
+      bar.append(marker);
+    }
+    return bar;
+  }
+
+  async function renderAccelerationRecords(root) {
+    const [data, policy] = await Promise.all([
+      netCall('/api/v1/net/acceleration/events?limit=50'),
+      netCall('/api/v1/net/admin/policies'),
+    ]);
+    const records = card('出口调度记录', '记录来自网络策略与探测的审计日志。当前网关数据面尚未接入。');
+    records.append(table(['时间', '事件', '对象', '详情'], data.events.map(event =>
+      [qualityDate(event.ts), event.action, event.target, JSON.stringify(event.details_redacted)])));
+    const advisory = card('设备调度建议', '根据设备当前策略和同国出口证据计算，建议不会修改策略。');
+    const devices = (policy.devices || []).filter(device => device.route_mode === 'router_gateway' && device.status === 'active');
+    const field = qualitySelect('设备', 'device_id',
+      Object.fromEntries([['', '请选择设备'], ...devices.map(device => [device.id, device.name])]));
+    const select = field.querySelector('select');
+    const result = element('div');
+    const status = qualityStatus();
+    let revision = 0;
+    select.addEventListener('change', async () => {
+      const request = ++revision;
+      status.classList.remove('is-error');
+      status.textContent = select.value ? '正在计算建议…' : '';
+      result.replaceChildren();
+      if (!select.value) return;
+      try {
+        const data = await netCall('/api/v1/net/acceleration/recommendation?' + new URLSearchParams({device_id: select.value}));
+        if (revision !== request) return;
+        status.textContent = '';
+        result.append(table(['候选出口', '策略版本', '评分差', '原因', '执行状态'], [
+          [data.candidate_egress_id, data.policy_revision, number(data.score_delta), data.reason, '未应用'],
+        ]));
+        if (Object.keys(data.excluded).length) result.append(table(['排除出口', '原因'], Object.entries(data.excluded)));
+      } catch (error) { if (revision === request) showError(status, error); }
+    });
+    advisory.append(field, status, result);
+    root.replaceChildren(advisory, records);
+  }
+
+  const renderers = {'net-ip': renderIp, 'net-egress': renderEgress, 'net-policy': renderPolicy, 'net-identity': renderIdentity,
+    'net-quality': renderQuality, 'net-upstream-health': renderUpstreamHealth, 'net-acceleration': renderAccelerationRecords};
   window.hopworldNet = {
     async show(page) {
       const root = document.getElementById(roots[page]);

@@ -1919,7 +1919,10 @@ class Store:
 
     def remove_manual(self, identifier):
         with self.connect() as db:
-            return db.execute('DELETE FROM manual_nodes WHERE id=?', (identifier,)).rowcount > 0
+            removed = db.execute('DELETE FROM manual_nodes WHERE id=?', (identifier,)).rowcount > 0
+            if removed:
+                self.network.quality.invalidate(db, identifier)
+            return removed
 
     def _upstream_nodes(self, db):
         nodes = {}
@@ -1929,6 +1932,12 @@ class Store:
         for row in db.execute('SELECT id,link FROM manual_nodes ORDER BY rowid'):
             nodes.setdefault(row['id'], (row['link'], set()))[1].add('manual')
         return nodes
+
+    def quality_local_hosts(self):
+        profiles = [self.local_node_settings(), self.relay_settings(), *self.independent_profiles().values()]
+        return {profile.get(key) for profile in profiles
+                for key in ('public_host', 'public_host_ipv6', 'detected_host', 'detected_ipv6', 'domain')
+                if isinstance(profile.get(key), str)}
 
     def _node_entries(self, upstreams):
         raw, independent, published = self._local_publication()
@@ -2008,8 +2017,12 @@ class Store:
         if not isinstance(identifier, str) or not isinstance(enabled, bool): raise ValueError('节点设置无效')
         if not any(node['id'] == identifier for node in self.nodes()): raise ValueError('节点不存在')
         with self.connect() as db:
-            if enabled: db.execute('DELETE FROM disabled_nodes WHERE id=?', (identifier,))
-            else: db.execute('INSERT OR IGNORE INTO disabled_nodes VALUES (?)', (identifier,))
+            if enabled:
+                changed = db.execute('DELETE FROM disabled_nodes WHERE id=?', (identifier,)).rowcount
+            else:
+                changed = db.execute('INSERT OR IGNORE INTO disabled_nodes VALUES (?)', (identifier,)).rowcount
+            if changed:
+                self.network.quality.invalidate(db, identifier)
 
     def set_upstream_name(self, identifier, name):
         if not isinstance(identifier, str) or not isinstance(name, str):
@@ -3871,6 +3884,8 @@ def serve(data_dir, *, allow_restart=False):
     threading.Thread(target=collect_traffic, args=(store.traffic_history, store.local_traffic_status, stopped), daemon=True).start()
     threading.Thread(target=collect_publisher_traffic,
                      args=(store.publisher_traffic, store.publisher_traffic_status, stopped, SAMPLE_SECONDS), daemon=True).start()
+    quality_thread = threading.Thread(target=store.network.quality.run, args=(stopped,), daemon=True)
+    quality_thread.start()
 
     def restore_background():
         from router.subscription_reset import resume_pending
@@ -4003,6 +4018,7 @@ def serve(data_dir, *, allow_restart=False):
         public_subscription.close()
         management.close()
         relay_thread.join()
+        quality_thread.join(timeout=30)
         with store._local_lock:
             store.relay.stop()
         store.xray.stop()
