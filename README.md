@@ -6,6 +6,8 @@ HopWorld Router 是独立于 [HopWorld macOS 应用](https://github.com/ZaoHub/H
 
 功能完成情况与限制见 [功能实现清单](docs/功能实现清单.md)。
 
+上游质量监测默认关闭。固定回显配置、后台入口和网关依赖见 [网络质量监测运维](docs/quality/operations.md)。
+
 旧版源码归档见 [V0](V0/README.md)（V1 开发前的基线 `e9f1d7a`）。 加密 DNS 配置、隔离出口实验与验收进度见 [V1 网络安全与验收](docs/V1网络安全与验收.md)。
 
 [查看 V1 放行端口表](#v1-部署端口与安全组) · [在线安装落地页](https://zaohub.github.io/HopWorld-Router/)

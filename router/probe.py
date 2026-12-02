@@ -379,7 +379,8 @@ def _http_probe_result(status, target, latency_ms):
     return {'status': 'failed', 'detail': f'{target_name} 返回 HTTP {status}', 'target': target_name}
 
 
-def probe(link, binary=None, timeout=8, target='google', *, singbox_binary=None, core=None, client_binary=None):
+def probe(link, binary=None, timeout=8, target='google', *, singbox_binary=None, core=None,
+          client_binary=None, configure=None, request=None):
     if target not in TARGETS:
         return {'status': 'unsupported', 'detail': '测试目标暂不支持'}
     target_name, target_url = TARGETS[target]
@@ -399,6 +400,8 @@ def probe(link, binary=None, timeout=8, target='google', *, singbox_binary=None,
             port = reserve.getsockname()[1]
         with tempfile.TemporaryDirectory(prefix='hopworld-probe-') as directory:
             args, config = _probe_config(link, core, port, directory)
+            if configure is not None:
+                configure(config)
             client = shutil.which(client_binary) if client_binary else None
             if not client:
                 return {'status': 'unavailable', 'detail': f'完整测试需要 {program}。请在「内核管理」下载对应内核或客户端。'}
@@ -420,6 +423,8 @@ def probe(link, binary=None, timeout=8, target='google', *, singbox_binary=None,
             else:
                 return {'status': 'failed', 'detail': f'{program} 测试客户端启动超时'}
             start = time.monotonic()
+            if request is not None:
+                return request(port, timeout)
             status = _http_status(port, target_url or TEST_URL, timeout)
             elapsed = round((time.monotonic() - start) * 1000)
         return _http_probe_result(status, target, elapsed)

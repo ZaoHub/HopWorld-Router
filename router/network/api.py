@@ -3,7 +3,7 @@
 import ipaddress
 import json
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from router.network import enrollment, identity, ipam
 from router.network.egress_registry import add_node, admin_view, pools_for_device, probe, regions, save_pool
@@ -105,11 +105,16 @@ def _dispatch(network, handler, parts, body):
         _admin(handler, write=method != 'GET')
         _admin_route(network, handler, method, parts[1:], body)
         return
+    if method == 'GET' and len(parts) == 2 and parts[0] == 'acceleration':
+        _acceleration(network, handler, parts[1])
+        return
     raise NetError('NOT_FOUND', 'Request was not found', 404, False)
 
 
 def _admin_route(network, handler, method, parts, body):
-    if method == 'GET' and parts == ['ip-pools']:
+    if parts[:1] in (['quality'], ['acceleration']):
+        _quality_admin(network.quality, handler, method, parts, body)
+    elif method == 'GET' and parts == ['ip-pools']:
         _send(handler, ipam.list_admin(network))
     elif method == 'POST' and parts == ['ip-pools']:
         _send(handler, ipam.create_pool(network, 'admin', body))
@@ -140,6 +145,71 @@ def _admin_route(network, handler, method, parts, body):
         _send(handler, ipam.release(network, 'admin', parts[1], body.get('confirm')))
     elif method == 'POST' and parts == ['static-leases']:
         _send(handler, ipam.bind_static(network, 'admin', body.get('device_id'), body.get('address')))
+    else:
+        raise NetError('NOT_FOUND', 'Request was not found', 404, False)
+
+
+def _query(handler):
+    try:
+        return dict(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=20))
+    except ValueError:
+        raise NetError('BAD_REQUEST', 'Invalid quality query', 400, False) from None
+
+
+def _quality_admin(quality, handler, method, parts, body):
+    query = _query(handler)
+    section, *path = parts
+    if method == 'GET' and path == ['config']:
+        _send(handler, quality.config())
+    elif method == 'PUT' and path == ['config']:
+        _send(handler, quality.save_config(body))
+    elif section == 'quality' and method == 'GET' and path == ['summary']:
+        _send(handler, quality.summary())
+    elif section == 'quality' and method == 'GET' and path == ['agents']:
+        _send(handler, {'agents': [{'id': 'router-local', 'kind': 'local'}]})
+    elif section == 'quality' and method == 'GET' and path == ['upstreams']:
+        _send(handler, quality.upstreams(query))
+    elif section == 'quality' and method == 'GET' and len(path) == 2 and path[0] == 'upstreams':
+        _send(handler, quality.detail(path[1]))
+    elif section == 'quality' and method == 'GET' and len(path) == 3 and path[0] == 'upstreams':
+        if path[2] == 'series':
+            _send(handler, quality.series(path[1], query))
+        elif path[2] == 'events':
+            _send(handler, quality.events(query, node_id=path[1]))
+        else:
+            raise NetError('NOT_FOUND', 'Request was not found', 404, False)
+    elif section == 'quality' and method == 'GET' and len(path) == 2 and path[0] == 'probes':
+        _send(handler, quality.task(path[1]))
+    elif section == 'quality' and method == 'POST' and len(path) == 3 and path[0] == 'upstreams' and path[2] == 'probe':
+        _send(handler, quality.enqueue(path[1], body))
+    elif section == 'acceleration' and method == 'POST' and path == ['probes', 'run'] and set(body) == {'node_id'}:
+        _send(handler, quality.enqueue(body['node_id'], {}))
+    elif section == 'acceleration' and method == 'POST' and path == ['switch']:
+        raise NetError('CONFIG_APPLY_FAILED', 'L3 gateway backend is not installed', 409, False)
+    else:
+        raise NetError('NOT_FOUND', 'Request was not found', 404, False)
+
+
+def _acceleration(network, handler, action):
+    quality = network.quality
+    query = _query(handler)
+    bearer = handler.headers.get('Authorization', '').startswith('Bearer ')
+    if bearer:
+        device = _device(network, handler)
+    else:
+        _admin(handler, write=False)
+        device = _device_row(network, query['device_id']) if query.get('device_id') else None
+    if action == 'events':
+        _send(handler, quality.events(query, device_id=device['id'] if device else None))
+    elif action == 'paths':
+        _send(handler, quality.device_paths(device) if device else quality.upstreams(query))
+    elif action in ('status', 'recommendation'):
+        if device:
+            _send(handler, quality.recommendation(device))
+        elif action == 'status':
+            _send(handler, quality.summary())
+        else:
+            raise NetError('BAD_REQUEST', 'A device is required', 400, False)
     else:
         raise NetError('NOT_FOUND', 'Request was not found', 404, False)
 

@@ -6,6 +6,7 @@ import threading
 from router.network.errors import utcnow
 from router.network.migrations import migrate
 from router.network.policy_compiler import recover
+from router.network.quality import Quality
 
 
 class Network:
@@ -18,6 +19,7 @@ class Network:
         self.probe_next = {}
         self.probe_slots = threading.BoundedSemaphore(2)
         migrate(store)
+        self.quality = Quality(self)
         recover(self.directory)
 
     @property
