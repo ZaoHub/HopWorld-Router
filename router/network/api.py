@@ -11,6 +11,7 @@ from router.network.errors import AUTH_MESSAGE, NetError
 from router.network.identity import authenticate, heartbeat, public_view
 from router.network.migrations import _REQUEST_ID, immediate
 from router.network.policy_engine import etag, monitor, publish, rollback, select
+from router.network.wireguard import api as wireguard_api
 
 
 def handle(network, handler):
@@ -33,6 +34,18 @@ def handle(network, handler):
 
 def _dispatch(network, handler, parts, body):
     method = handler.command
+    if method == 'GET' and parts == ['wireguard', 'capabilities']:
+        if handler.headers.get('Authorization', '').startswith('Bearer '):
+            _wireguard_device(network, handler)
+        else:
+            _admin(handler, write=False)
+        _send(handler, network.wireguard.runtime.capabilities())
+        return
+    if parts[:3] == ['devices', 'me', 'wireguard']:
+        device = _wireguard_device(network, handler)
+        _send(handler, wireguard_api.device(network.wireguard, device, method, parts[3:], body),
+              headers={'Cache-Control': 'no-store'})
+        return
     if method == 'POST' and parts == ['pairings']:
         _admin(handler, write=True)
         _send(handler, enrollment.create_pairing(
@@ -112,7 +125,12 @@ def _dispatch(network, handler, parts, body):
 
 
 def _admin_route(network, handler, method, parts, body):
-    if parts[:1] in (['quality'], ['acceleration']):
+    if parts[:1] == ['wireguard']:
+        _send(handler, wireguard_api.admin(network.wireguard, method, parts[1:], body,
+              secure=(handler.secure_management_request() or handler.local_initialization())
+              if parts[1:] == ['upstreams', 'import'] else False),
+              headers={'Cache-Control': 'no-store'})
+    elif parts[:1] in (['quality'], ['acceleration']):
         _quality_admin(network.quality, handler, method, parts, body)
     elif method == 'GET' and parts == ['ip-pools']:
         _send(handler, ipam.list_admin(network))
@@ -227,6 +245,12 @@ def _delete_device(network, handler, device_id):
     _send(handler, enrollment.revoke(network, device_id, actor))
 
 
+def _wireguard_device(network, handler):
+    if not (handler.secure_management_request() or handler.local_initialization()):
+        raise NetError('UNAUTHORIZED', 'WireGuard device requests require HTTPS or local management', 403)
+    return _device(network, handler)
+
+
 def _device(network, handler):
     header = handler.headers.get('Authorization', '')
     if not header.startswith('Bearer '):
@@ -316,7 +340,7 @@ def _etag_matches(header, tag):
 
 def _send(handler, payload, headers=None):
     if isinstance(payload, dict) and payload.get('schema_version') == 'HW-NET-1':
-        headers = {'ETag': etag(payload)}
+        headers = {**(headers or {}), 'ETag': etag(payload)}
     handler.reply(200, json.dumps(payload, ensure_ascii=False), headers=headers)
 
 

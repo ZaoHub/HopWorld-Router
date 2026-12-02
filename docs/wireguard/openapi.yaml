@@ -1,0 +1,225 @@
+openapi: 3.0.3
+info:
+  title: HopWorld-Router HW-WG-1
+  version: '1.0'
+  description: HW-NET-1 的 WireGuard 扩展。隔离隧道验证模式，设备配置仅路由至对应虚拟网关。
+servers:
+  - url: /api/v1/net
+paths:
+  /wireguard/capabilities:
+    get:
+      operationId: wireguardCapabilities
+      security: [{admin: []}, {session: []}, {device: []}]
+      responses:
+        '200':
+          description: 平台、依赖、运行模式和双后端启动条件
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [management_only, backends, gateway_forwarding, egress_routing]
+                properties:
+                  management_only: {type: boolean}
+                  backends: {type: object}
+                  gateway_forwarding: {type: boolean}
+                  egress_routing: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
+  /admin/wireguard/interfaces:
+    get:
+      operationId: listWireguardInterfaces
+      responses:
+        '200': {description: 接口列表及实际观察状态}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createWireguardInbound
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/InterfaceFields'}
+                - type: object
+                  required: [network_id, endpoint]
+                  properties:
+                    network_id: {type: string}
+                    role: {type: string, enum: [inbound_gateway]}
+      responses:
+        '200': {description: 已保存的停用草稿}
+        default: {$ref: '#/components/responses/Error'}
+  /admin/wireguard/interfaces/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    patch:
+      operationId: editWireguardInterface
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/InterfaceFields'}
+                - type: object
+                  required: [confirm, revision]
+                  properties:
+                    confirm: {type: boolean, enum: [true]}
+                    revision: {type: integer, minimum: 1}
+      responses:
+        '200': {description: 已保存的候选配置和新修订号}
+        default: {$ref: '#/components/responses/Error'}
+  /admin/wireguard/interfaces/{id}/{action}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: operateWireguardInterface
+      parameters:
+        - {$ref: '#/components/parameters/Origin'}
+        - name: action
+          in: path
+          required: true
+          schema: {type: string, enum: [apply, stop, restart, delete]}
+      requestBody: {$ref: '#/components/requestBodies/Confirm'}
+      responses:
+        '200': {description: 已观察到的运行状态或删除结果}
+        default: {$ref: '#/components/responses/Error'}
+  /admin/wireguard/peers:
+    get:
+      operationId: listWireguardPeers
+      responses:
+        '200': {description: 所有 WireGuard Peer 与可用的 wg show 采样}
+        default: {$ref: '#/components/responses/Error'}
+  /admin/wireguard/peers/{lease_id}:
+    post:
+      operationId: revokeWireguardLeasePeer
+      parameters:
+        - {$ref: '#/components/parameters/Origin'}
+        - name: lease_id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody: {$ref: '#/components/requestBodies/Confirm'}
+      responses:
+        '200': {description: 已撤销的 WireGuard 绑定数量}
+        default: {$ref: '#/components/responses/Error'}
+  /admin/wireguard/upstreams/import:
+    post:
+      operationId: importWireguardUpstream
+      description: HTTPS 或本机管理。先预览，再用同一配置、后端和返回的 fingerprint 确认导入。
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config]
+              properties:
+                config: {type: string, maxLength: 15000, format: password}
+                backend: {$ref: '#/components/schemas/Backend'}
+                confirm: {type: boolean, default: false}
+                fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200': {description: 脱敏预览和确认摘要，或已保存的上游草稿}
+        default: {$ref: '#/components/responses/Error'}
+  /devices/me/wireguard/peer:
+    post:
+      operationId: registerWireguardPeer
+      security: [{device: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [wg_public_key, lease_id, idempotency_key, policy_revision]
+              properties:
+                wg_public_key: {type: string, minLength: 44, maxLength: 44}
+                lease_id: {type: string}
+                idempotency_key: {type: string, pattern: '^[A-Za-z0-9_-]{8,96}$'}
+                policy_revision: {type: integer, minimum: 1}
+      responses:
+        '200': {description: Peer 绑定 ID 和租约 ID}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: revokeOwnWireguardPeers
+      security: [{device: []}]
+      responses:
+        '200': {description: 已撤销的本人绑定数量}
+        default: {$ref: '#/components/responses/Error'}
+  /devices/me/wireguard/config:
+    get:
+      operationId: getWireguardDeviceConfig
+      security: [{device: []}]
+      responses:
+        '200': {description: 公钥、端点、租约地址、网关主机路由和修订号，scope 为 gateway_reachability_only}
+        default: {$ref: '#/components/responses/Error'}
+  /devices/me/wireguard/status:
+    get:
+      operationId: getWireguardDeviceStatus
+      security: [{device: []}]
+      responses:
+        '200': {description: 该设备的 Peer 绑定、握手和累计字节}
+        default: {$ref: '#/components/responses/Error'}
+security: [{admin: []}, {session: []}]
+components:
+  securitySchemes:
+    admin: {type: http, scheme: basic}
+    session: {type: apiKey, in: cookie, name: hopworld_session}
+    device: {type: http, scheme: bearer}
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      schema: {type: string}
+  requestBodies:
+    Confirm:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [confirm]
+            properties:
+              confirm: {type: boolean, enum: [true]}
+  schemas:
+    Backend:
+      type: string
+      enum: [auto, kernel_wireguard, wireguard_go]
+      default: auto
+    InterfaceFields:
+      type: object
+      properties:
+        backend: {$ref: '#/components/schemas/Backend'}
+        listen_port: {type: integer, minimum: 0, maximum: 65535}
+        endpoint: {type: string}
+        mtu: {type: integer, minimum: 1280, maximum: 9000}
+  responses:
+    Error:
+      description: HW-NET-1 错误信封
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message, retryable, request_id]
+                properties:
+                  code: {type: string}
+                  message: {type: string}
+                  retryable: {type: boolean}
+                  request_id: {type: string}
+          example:
+            error:
+              code: WIREGUARD_UNSUPPORTED
+              message: WireGuard isolated runtime is unavailable
+              retryable: false
+              request_id: req-example

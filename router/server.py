@@ -3484,6 +3484,13 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 return self.json(404, {'error': '请求不存在'})
             self.do_POST()
 
+        def do_PATCH(self):
+            path = urlsplit(self.path).path
+            if getattr(self.server, 'subscription_only', False) or not path.startswith('/api/v1/net/admin/wireguard/'):
+                return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
+            if self.management_permitted():
+                return store.network.handle(self)
+
         def do_DELETE(self):
             if getattr(self.server, 'subscription_only', False):
                 return self.reply(404, 'Not found', 'text/plain; charset=utf-8')

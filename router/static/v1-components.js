@@ -5,7 +5,7 @@
   const endpoint = id => prefix + '/' + encodeURIComponent(id);
   const byId = id => document.getElementById('v1-component-' + id);
   const tabs = ['功能介绍', '协议与能力', '安装配置', '运行监控', '日志'];
-  const states = {not_installed: '未安装', installed: '已安装', running: '运行中', stopped: '已停止',
+  const states = {disabled: '草稿', not_installed: '未安装', installed: '已安装', running: '运行中', stopped: '已停止',
     degraded: '已降级', failed: '异常', unknown: '待检测'};
   const actions = {install: '安装', upgrade: '更新', stop: '停止', restart: '重启', uninstall: '卸载',
     rollback: '回滚', backup: '备份配置', configure: '保存并启动'};
@@ -91,7 +91,9 @@
     header.append(mark, heading);
     const toolbar = node('div', null, 'v1-component-actions');
     toolbar.append(link('了解详情', '#cores/' + id, 'v1-component-link'));
-    if (runtime.installed) {
+    if (id === 'K7') {
+      toolbar.append(link('接入与上游', '#net-wireguard', 'v1-component-link'));
+    } else if (runtime.installed) {
       toolbar.append(button('配置', () => config(item), busy(id)));
       if (active) toolbar.append(button('停止', () => confirmJob(item, 'stop'), busy(id)));
       else toolbar.append(button('启动', () => config(item), busy(id)));
@@ -213,7 +215,9 @@
     const id = item.component_id;
     ops.append(button(installed ? '更新' : '安装', () => confirmJob(item, installed ? 'upgrade' : 'install'),
       !check.install_allowed || busy(id)));
-    if (item.managed) {
+    if (id === 'K7') {
+      ops.append(link('管理 WireGuard 接口与 Peer', '#net-wireguard', 'v1-component-link'));
+    } else if (item.managed) {
       ops.append(button('配置 / 启动', () => config(item), !installed || busy(id)),
         button('停止全部实例', () => confirmJob(item, 'stop'), !active || busy(id)),
         button('重启', () => confirmJob(item, 'restart'), !active || busy(id)),
@@ -227,13 +231,13 @@
         ['安装来源', {router_bin: 'Router 安装目录', external_binary: '外部二进制'}[runtime.install_source]],
         ['依赖', requirements.dependencies.join('；')], ['权限', requirements.permissions.join('；')],
         ['端口', requirements.ports.join('；')], ['预检结果', check.reason || '当前主机符合下载条件']]),
-      ops, node('h3', '发布实例'),
+      ops, node('h3', id === 'K7' ? 'WireGuard 接口' : '发布实例'),
     ];
     if (instances.length) {
       const list = node('ul');
       for (const instance of instances) {
         const li = node('li', `${instance.id} · ${states[instance.state]}${instance.port ? ' · 端口 ' + instance.port : ''}`);
-        if (!instance.id.endsWith(':legacy')) {
+        if (id !== 'K7' && !instance.id.endsWith(':legacy')) {
           const controls = node('div', null, 'v1-component-actions');
           controls.append(button('配置实例', () => config(item, instance.instance), !installed || busy(id)));
           if (instance.instance) controls.append(button('停止实例', () => confirmJob(item, 'stop', {instance: instance.instance}),
@@ -243,7 +247,7 @@
         list.append(li);
       }
       installationInfo.push(list);
-    } else installationInfo.push(node('p', item.managed ? '未发现发布实例' : check.reason));
+    } else installationInfo.push(node('p', id === 'K7' ? '未发现 WireGuard 接口' : item.managed ? '未发现发布实例' : check.reason));
     if (logs.rollback_revisions.length) {
       const select = node('select');
       select.setAttribute('aria-label', '回滚到安装前的版本');
@@ -266,6 +270,8 @@
       ['UDP 监听', data.ports?.udp.join(', ') || (data.ports ? '无' : null)],
       ['今日已采集流量', traffic?.total_bytes == null ? null : traffic.total_bytes + ' B'],
       ['运行态来源', data.evidence], ['采样时间', data.latest_probe_at == null ? null : date(data.latest_probe_at)]]),
+      ...(data.peers || []).map(peer => node('p',
+        `${peer.allowed_ips.join(', ')} · 握手 ${peer.observed?.last_handshake_at || '—'} · 接收 ${peer.observed?.rx_bytes ?? '—'} B · 发送 ${peer.observed?.tx_bytes ?? '—'} B`)),
       ...(data.traffic_sampled_at ? [node('p', '流量采样时间 · ' + date(data.traffic_sampled_at), 'field-hint')] : []),
       ...Object.entries(data.metric_capabilities || {}).map(([key, metric]) => node('p',
         `${{cpu: 'CPU', memory: '内存', traffic: '流量'}[key] || key} · ${metric.source} · ${metric.unit} · ${metric.interval === 'on_request' ? '按请求采样' : metric.interval + ' 秒采样'}`, 'field-hint')),

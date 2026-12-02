@@ -135,8 +135,7 @@ class Components:
 
     @staticmethod
     def _unavailable(cid):
-        return ('WireGuard 数据面由 HW-WG-1 提供，当前版本尚未接入受管适配器' if cid == 'K7'
-                else '尚无可用的受管适配器，未执行主机探测')
+        return '尚无可用的受管适配器，未执行主机探测'
 
     def _runtime(self, cid, rows, sampled):
         manifest = self.catalog[cid]

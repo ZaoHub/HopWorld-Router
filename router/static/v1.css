@@ -1144,6 +1144,13 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
   .v1-component-cell-label { display: inline; color: var(--v1-muted); }
 }
 
+.v1-view[data-v1-view="net-wireguard"] { grid-template-columns: minmax(0, 1fr); }
+#v1-net-wireguard { display: grid; gap: 14px; min-width: 0; }
+#v1-net-wireguard .card { min-width: 0; overflow-wrap: anywhere; }
+#v1-net-wireguard .v1-net-form { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+#v1-net-wireguard :is(input, select) { min-width: 0; width: 100%; min-height: 44px; }
+#v1-net-wireguard button { min-height: 44px; }
+
 .v1-view:is([data-v1-view="net-quality"], [data-v1-view="net-upstream-health"], [data-v1-view="net-acceleration"]) { grid-template-columns: minmax(0, 1fr); }
 :is(#v1-net-quality, #v1-net-upstream-health, #v1-net-acceleration) .card { min-width: 0; margin-block-end: 14px; }
 :is(#v1-net-quality, #v1-net-upstream-health, #v1-net-acceleration) .v1-net-form label { min-width: 0; }

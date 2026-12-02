@@ -18,7 +18,7 @@ COOLDOWN_SECONDS = 60
 
 def add_node(network, actor, payload):
     kind = payload.get('kind')
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise NetError('BAD_REQUEST', 'Egress kind is invalid', 400, False)
     country = _country(payload.get('country_code'))
     region = _label(payload.get('region', ''))
@@ -27,19 +27,28 @@ def add_node(network, actor, payload):
     if not isinstance(upstream, str) or len(upstream) > 200:
         raise NetError('BAD_REQUEST', 'Upstream reference is invalid', 400, False)
     capabilities = _capabilities(payload.get('capabilities'))
-    if kind != 'local_direct':
+    if kind not in ('local_direct', 'wireguard_peer'):
         _require_upstream(network.store, upstream)
-    elif upstream:
+    elif kind == 'local_direct' and upstream:
         raise NetError('BAD_REQUEST', 'Direct egress does not take an upstream reference', 400, False)
     now = network.now()
     node_id = str(uuid.uuid4())
     with immediate(network.store) as db:
+        if kind == 'wireguard_peer':
+            interface = db.execute("SELECT id FROM wg_interfaces WHERE id=? AND role='outbound_peer'", (upstream,)).fetchone()
+            if not interface:
+                raise NetError('UPSTREAM_UNSUPPORTED', 'A saved WireGuard outbound interface is required', 400)
+            if db.execute("SELECT 1 FROM net_egress_nodes WHERE kind='wireguard_peer' AND upstream_ref=?", (upstream,)).fetchone():
+                raise NetError('WG_PEER_CONFLICT', 'WireGuard outbound interface is already registered', 409)
+            capabilities = dict.fromkeys(capabilities, False)
         db.execute(
             'INSERT INTO net_egress_nodes(id, upstream_ref, kind, country_code, region, city, capabilities, '
             'status, credential_ref, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
             (node_id, upstream, kind, country, region, city, json.dumps(capabilities), 'unknown',
-             f'upstream:{upstream}' if upstream else '', iso(now)),
+             f'upstream:{upstream}' if upstream and kind != 'wireguard_peer' else '', iso(now)),
         )
+        if kind == 'wireguard_peer':
+            db.execute('UPDATE wg_peers SET upstream_id=? WHERE interface_id=?', (node_id, upstream))
         audit(db, now, actor, 'egress.add', node_id, {'kind': kind, 'country_code': country})
     return _views(network)['nodes']
 
@@ -102,6 +111,8 @@ def probe(network, actor, node_id, device_id=None):
                 if (rules['route_mode'] != 'router_gateway' or pool is None
                         or node_id not in json.loads(pool['node_ids']) or node['country_code'] != rules['country_code']):
                     raise NetError('NOT_FOUND', 'Egress node was not found', 404, False)
+        if node['kind'] == 'wireguard_peer':
+            raise NetError('UPSTREAM_UNSUPPORTED', 'WireGuard routed egress verification is unavailable', 409)
         transport = network.probe_transport or builtin
         try:
             raw = None
@@ -149,7 +160,7 @@ def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp
         members = [node for node in members if node['country_code'] == country]
     if any(node['kind'] != 'local_direct' for node in members):
         members = [node for node in members if node['kind'] != 'local_direct']
-    verified = [node for node in members if node['status'] == 'verified']
+    verified = [node for node in members if node['status'] == 'verified' and node['kind'] != 'wireguard_peer']
     if require_udp:
         verified = [node for node in verified if node['udp_ok']]
     if require_ipv6:
@@ -199,6 +210,11 @@ def pools_for_device(network):
 def admin_view(network):
     view = _views(network)
     view['upstreams'] = _upstreams(network.store)
+    with network.store.connect() as db:
+        candidates = db.execute('''SELECT id,name FROM wg_interfaces WHERE role='outbound_peer'
+            AND id NOT IN (SELECT upstream_ref FROM net_egress_nodes WHERE kind='wireguard_peer') ORDER BY name''')
+        view['upstreams'].extend({'id': row['id'], 'title': row['name'], 'protocol': 'WireGuard',
+                                  'kind': 'wireguard_peer'} for row in candidates)
     return view
 
 
@@ -234,6 +250,9 @@ def _load_nodes(db):
         else:
             node.update(observed_ip=None, ip_family=None, geo_source='', tcp_ok=False, udp_ok=False,
                         reason='', probed_at=None)
+        if node['kind'] == 'wireguard_peer':
+            node.update(status='unknown', observed_ip=None, ip_family=None, geo_source='', tcp_ok=False,
+                        udp_ok=False, reason='wireguard_routing_unavailable', probed_at=None)
         nodes.append(node)
     return nodes
 

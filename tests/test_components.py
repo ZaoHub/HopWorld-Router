@@ -36,7 +36,7 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(list(catalog)[:7], [f'K{number}' for number in range(1, 8)])
         self.assertEqual(len(catalog), 14)
         self.assertEqual({cid: adapter.slug for cid, adapter in self.store.components.adapters.items()}, dict(
-            zip(list(catalog)[:6], ('sing-box', 'xray-core', 'mihomo', 'hysteria2', 'shadowsocks-rust', 'tuic-server'))))
+            zip(list(catalog)[:7], ('sing-box', 'xray-core', 'mihomo', 'hysteria2', 'shadowsocks-rust', 'tuic-server', 'wireguard'))))
         extension = deepcopy(catalog['mesh-nebula'])
         extension.update(component_id='mesh-fixture', slug='mesh-fixture', display_name_en='Fixture', adapter_module='fixture')
         path = self.root / 'catalog.json'
@@ -116,9 +116,8 @@ class ComponentTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as caught:
             request(API + '/K7/jobs', {}, origin=False)
         self.assertEqual(caught.exception.code, 403)
-        with self.assertRaises(HTTPError) as caught:
-            request(API + '/K7/jobs', {'action': 'install', 'request_id': 'test-job-7', 'confirm': True})
-        self.assertEqual(json.load(caught.exception)['code'], 'ADAPTER_UNAVAILABLE')
+        job = request(API + '/K7/jobs', {'action': 'install', 'request_id': 'test-job-7', 'confirm': True})
+        self.assertEqual(self._wait(job)['result']['code'], 'MANUAL_ACTION_REQUIRED')
         with self.assertRaises(HTTPError) as caught:
             request(API + '/K1/jobs', {'action': 'install', 'request_id': 'test-job-1'})
         self.assertEqual(json.load(caught.exception)['code'], 'CONFIRMATION_REQUIRED')
@@ -127,7 +126,9 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(len(query['items']), 2)
         detail = request(API + '/K7')
         self.assertEqual(detail['runtime']['service_state'], 'unknown')
-        self.assertIsNone(detail['runtime']['installed'])
+        self.assertIsInstance(detail['runtime']['installed'], bool)
+        self.assertTrue(detail['managed'])
+        self.assertEqual(detail['protocol_number'], '07')
         self.assertIsNone(request(API + '/K7/metrics')['cpu'])
         self.assertEqual(request(API + '/K1/configs/validate', {'profile': {
             'public_host': '192.0.2.1', 'port': 12345, 'public_listener': False,

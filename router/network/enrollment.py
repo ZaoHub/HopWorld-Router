@@ -145,6 +145,7 @@ def revoke(network, device_id, actor):
         if row is None:
             raise NetError('NOT_FOUND', 'Device was not found', 404, False)
         if row['status'] == 'active':
+            network.wireguard.revoke_bound(db, device_id=device_id, actor=actor)
             db.execute("UPDATE net_devices SET status='revoked' WHERE id=?", (device_id,))
             from router.network import ipam
             ipam.release_device(db, device_id, now)

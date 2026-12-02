@@ -318,6 +318,9 @@ python3 -m router.database_backup /path/to/data/router.db-before-hw-comp-1.db --
 
 新增组件时在 `router/components/catalog.json` 登记 Manifest。受管组件可通过 `adapter_module` 显式引用 `router/components/adapters/` 下的本地模块，该模块实现 `create_adapter(store, manifest)`。启动时校验唯一 ID、简介字数、能力字段和官方链接。目录及详情页从 API 读取定义。
 
+K7 WireGuard 使用独立接口、现有 HW-NET-1 租约和单独的密钥引用。后台从「内核管理 → WireGuard → 接入与上游」进入。默认仅提供管理功能，显式启用 Linux 专用网络命名空间后可验证双后端的隧道与握手。部署条件、API 和当前验收范围见 [HW-WG-1](docs/wireguard/e2e-report.md)。
+
+
 ```sh
 python3 -m unittest discover -s tests -p 'test_components.py'
 HOPWORLD_TEST_COMPONENT_JOBS=1 HOPWORLD_TEST_DUAL_STACK=1 PYTHONPATH=. python3 tests/e2e_independent_cores.py

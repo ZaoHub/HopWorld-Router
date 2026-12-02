@@ -176,6 +176,7 @@ def immediate(store):
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA busy_timeout = 30000')
+        db.execute('PRAGMA foreign_keys = ON')
         db.execute('BEGIN IMMEDIATE')
         try:
             yield db

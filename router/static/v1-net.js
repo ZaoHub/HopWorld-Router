@@ -3,12 +3,18 @@
     'net-ip': 'v1-net-ip',
     'net-egress': 'v1-net-egress',
     'net-policy': 'v1-net-policy',
+    'net-wireguard': 'v1-net-wireguard',
     'net-identity': 'v1-net-identity',
     'net-quality': 'v1-net-quality',
     'net-upstream-health': 'v1-net-upstream-health',
     'net-acceleration': 'v1-net-acceleration',
   };
   const messages = {
+    WIREGUARD_UNSUPPORTED: 'WireGuard 运行条件尚未满足，请查看主机预检',
+    WG_INTERFACE_NOT_READY: 'WireGuard 接口尚未就绪',
+    WG_PORT_CONFLICT: 'WireGuard UDP 端口已占用',
+    WG_ROUTE_CONFLICT: 'WireGuard 接口或网络与现有资源冲突',
+    WG_PEER_CONFLICT: 'WireGuard 密钥或租约绑定冲突',
     EGRESS_UNAVAILABLE: '所选地区没有已验证的可达出口',
     IP_POOL_EXHAUSTED: '地址池已经没有空闲地址',
     IP_CONFLICT: '地址冲突，或冲突检查无法给出保证',
@@ -92,8 +98,8 @@
     return section;
   }
 
-  function table(headers, rows) {
-    const wrap = element('div', null, 'v1-table-wrap');
+  function table(headers, rows, compact = false) {
+    const wrap = element('div', null, compact ? 'v1-table-wrap v1-component-capabilities' : 'v1-table-wrap');
     const grid = element('table', null, 'v1-table');
     const head = element('tr');
     headers.forEach(label => head.append(element('th', label)));
@@ -101,10 +107,10 @@
     grid.querySelector('thead').append(head);
     rows.forEach(cells => {
       const row = element('tr');
-      cells.forEach(cell => {
+      cells.forEach((cell, index) => {
         const column = element('td');
-        if (cell instanceof Node) column.append(cell);
-        else column.textContent = cell == null || cell === '' ? '—' : String(cell);
+        if (compact) column.append(element('span', headers[index], 'v1-component-cell-label'));
+        column.append(cell instanceof Node ? cell : cell == null || cell === '' ? '—' : String(cell));
         row.append(column);
       });
       grid.querySelector('tbody').append(row);
@@ -262,6 +268,7 @@
     (data.upstreams || []).forEach(item => {
       const option = element('option', `${item.title} · ${item.protocol}`);
       option.value = item.id;
+      option.dataset.kind = item.kind || 'remote_proxy';
       upstream.append(option);
     });
     const upstreamLabel = element('label', '上游引用');
@@ -277,7 +284,7 @@
       const input = Object.fromEntries(new FormData(nodeForm));
       try {
         await netCall('/api/v1/net/admin/egress-nodes', {
-          kind: input.upstream_ref ? 'remote_proxy' : 'local_direct',
+          kind: input.upstream_ref ? upstream.selectedOptions[0].dataset.kind : 'local_direct',
           country_code: input.country_code,
           city: input.city,
           upstream_ref: input.upstream_ref,
@@ -287,6 +294,7 @@
       } catch (error) { showError(status, error); }
     });
     const protocolOf = node => {
+      if (node.kind === 'wireguard_peer') return 'WireGuard';
       if (!node.upstream_ref) return '本地直连';
       const upstream = (data.upstreams || []).find(item => item.id === node.upstream_ref);
       return upstream && upstream.protocol ? upstream.protocol : '—';
@@ -296,6 +304,7 @@
       (data.nodes || []).map(node => {
         const probe = element('button', '探测', 'secondary');
         probe.type = 'button';
+        probe.disabled = node.kind === 'wireguard_peer';
         probe.addEventListener('click', async () => {
           try { await netCall(`/api/v1/net/admin/egress-nodes/${node.id}/probe`, {}); }
           catch (error) { showError(status, error); return; }
@@ -474,7 +483,14 @@
   }
 
   async function renderIdentity(root) {
-    const data = await netCall('/api/v1/net/admin/devices');
+    const [data, wireguard] = await Promise.all([
+      netCall('/api/v1/net/admin/devices'),
+      netCall('/api/v1/net/admin/wireguard/peers').catch(() => ({peers: []})),
+    ]);
+    const peerCounts = new Map();
+    for (const peer of wireguard.peers) {
+      if (peer.device_id) peerCounts.set(peer.device_id, (peerCounts.get(peer.device_id) || 0) + 1);
+    }
     const status = statusLine();
     const pairing = element('button', '生成一次性配对码', 'primary');
     pairing.type = 'button';
@@ -486,7 +502,7 @@
       } catch (error) { showError(status, error); }
     });
     const rows = table(
-      ['设备', '平台', '状态', '身份', '地址', '地址证据', '出口', '出口证据', 'DNS', '最近在线', ''],
+      ['设备', '平台', '状态', '身份', '地址', '地址证据', '出口', '出口证据', 'DNS', '最近在线', 'WireGuard', ''],
       (data.devices || []).map(device => {
         const revoke = element('button', '撤销', 'secondary');
         revoke.type = 'button';
@@ -497,10 +513,13 @@
           catch (error) { showError(status, error); return; }
           window.hopworldNet.show('net-identity');
         });
+        const peerCount = peerCounts.get(device.id);
+        const peers = peerCount ? element('a', peerCount + ' 个绑定') : null;
+        if (peers) peers.href = '#net-wireguard';
         return [
           device.name, device.platform, label(device.status), label(device.assignment_kind), device.address, device.address_evidence,
           device.egress && device.egress.observed_ip, device.egress && device.egress.evidence,
-          label(device.dns), device.last_seen_at, revoke,
+          label(device.dns), device.last_seen_at, peers, revoke,
         ];
       }),
     );
@@ -535,7 +554,7 @@
     minimum_gain: '最小评分差', cooldown_seconds: '切换冷却（秒）', max_switches: '15 分钟内最大优化切换次数',
   };
 
-  function qualitySelect(label, name, options) {
+  function qualitySelect(label, name, options, selected) {
     const wrap = element('label', label);
     const select = element('select');
     select.name = name;
@@ -544,6 +563,7 @@
       option.value = value;
       select.append(option);
     }
+    if (selected !== undefined) select.value = selected;
     wrap.append(select);
     return wrap;
   }
@@ -889,8 +909,147 @@
     root.replaceChildren(advisory, records);
   }
 
+  async function renderWireGuard(root) {
+    const admin = '/api/v1/net/admin/wireguard';
+    const compactTable = (headers, rows) => table(headers, rows, true);
+    const [caps, {interfaces}, {peers}, ipam] = await Promise.all([
+      netCall('/api/v1/net/wireguard/capabilities'), netCall(admin + '/interfaces'),
+      netCall(admin + '/peers'), netCall('/api/v1/net/admin/ip-pools'),
+    ]);
+    const backends = {'auto': '自动选择', 'kernel_wireguard': 'Linux 内核态', 'wireguard_go': 'wireguard-go 用户态'};
+    const stateLabels = {disabled: '草稿', stopped: '已停止', running: '运行中', degraded: '异常', unknown: '未知'};
+    const info = card('K7 · WireGuard', caps.reason);
+    const status = statusLine();
+    status.setAttribute('role', 'status');
+    status.tabIndex = -1;
+    const notify = error => { showError(status, error); status.focus(); };
+    info.append(compactTable(['后端', '主机检查'], [
+      [backends.kernel_wireguard, caps.backends.kernel_wireguard.eligible ? '启动时核验' : '缺少运行条件'],
+      [backends.wireguard_go, caps.backends.wireguard_go.eligible ? '可尝试启动' : '缺少运行条件'],
+    ]), element('p', '此页面可验证隧道连通与握手。完整网关转发和上游出口路由尚未接入。', 'v1-net-note'), status);
+    const button = (label, action, disabled = false) => {
+      const node = element('button', label);
+      node.type = 'button';
+      node.disabled = disabled;
+      node.addEventListener('click', async () => {
+        node.disabled = true;
+        try { await action(); } catch (error) { notify(error); }
+        finally { node.disabled = disabled; }
+      });
+      return node;
+    };
+    const reload = () => renderWireGuard(root);
+    const list = card('接口', '修改监听端口或后端后，应用配置会中断这个接口的现有会话。');
+    list.append(compactTable(['接口', '角色', '后端', 'UDP 端口', '运行状态', '操作'], interfaces.map(item => {
+      const controls = element('div', null, 'v1-component-actions');
+      const uri = admin + '/interfaces/' + encodeURIComponent(item.id);
+      const stopped = item.actual_state === 'disabled' || item.actual_state === 'stopped';
+      controls.append(button('应用', async () => {
+        if (!await confirmDanger('应用 WireGuard 接口', '应用可能中断这个接口的会话。')) return;
+        await netCall(uri + '/apply', {confirm: true});
+        await reload();
+      }, caps.management_only));
+      controls.append(button('重启', async () => {
+        if (!await confirmDanger('重启 WireGuard 接口', '当前接口的会话将重新握手。')) return;
+        await netCall(uri + '/restart', {confirm: true});
+        await reload();
+      }, stopped || caps.management_only));
+      controls.append(button('停止', async () => {
+        if (!await confirmDanger('停止 WireGuard 接口', '当前接口的会话将断开。')) return;
+        await netCall(uri + '/stop', {confirm: true});
+        await reload();
+      }, stopped || caps.management_only));
+      controls.append(button('编辑', () => {
+        const edit = element('form', null, 'v1-net-form');
+        const port = field('UDP 监听端口', 'listen_port', item.listen_port, 'number');
+        port.querySelector('input').required = true;
+        port.querySelector('input').min = item.role === 'inbound_gateway' ? '1' : '0';
+        port.querySelector('input').max = '65535';
+        edit.append(qualitySelect('后端', 'backend', backends, item.backend), port);
+        if (item.role === 'inbound_gateway') edit.append(field('公布入口（含端口）', 'endpoint', item.endpoint));
+        const save = element('button', '保存配置');
+        edit.append(save);
+        edit.addEventListener('submit', async event => {
+          event.preventDefault();
+          save.disabled = true;
+          try {
+            if (!await confirmDanger('保存 WireGuard 配置', '保存后可在接口列表应用新配置。')) return;
+            const data = Object.fromEntries(new FormData(edit));
+            await netCall(uri, {...data, listen_port: Number(data.listen_port), confirm: true, revision: item.revision}, 'PATCH');
+            await reload();
+          } catch (error) { notify(error); }
+          finally { save.disabled = false; }
+        });
+        controls.replaceChildren(edit);
+      }));
+      controls.append(button('删除', async () => {
+        if (!await confirmDanger('删除 WireGuard 接口', '草稿、配置修订和此接口的 Peer 将被删除。')) return;
+        await netCall(uri + '/delete', {confirm: true});
+        await reload();
+      }, item.desired_state === 'running'));
+      return [item.name, item.role === 'inbound_gateway' ? '接入网关' : '上游出口',
+        backends[item.runtime.backend || item.backend], item.runtime.port || item.listen_port || '自动',
+        stateLabels[item.actual_state] || item.actual_state, controls];
+    })));
+    const inbound = card('新建接入网关', '选择虚拟 IP 管理中已有的地址池。设备使用分配给自己的租约注册 Peer。');
+    const form = element('form', null, 'v1-net-form');
+    const ipNetworks = Object.fromEntries((ipam.networks || []).map(item => [item.id, item.name]));
+    form.append(qualitySelect('虚拟网络', 'network_id', {'': '请选择虚拟网络', ...ipNetworks}),
+      qualitySelect('后端', 'backend', backends), field('UDP 监听端口', 'listen_port', 51820, 'number'),
+      field('公布入口（域名或 IP，含端口）', 'endpoint'));
+    const create = element('button', '保存网关草稿');
+    form.append(create);
+    form.querySelectorAll('input, select').forEach(input => { input.required = true; });
+    form.querySelector('[name="listen_port"]').min = '1';
+    form.querySelector('[name="listen_port"]').max = '65535';
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      create.disabled = true;
+      try {
+        const data = Object.fromEntries(new FormData(form));
+        await netCall(admin + '/interfaces', {...data, listen_port: Number(data.listen_port)});
+        await reload();
+      } catch (error) { notify(error); }
+      finally { create.disabled = false; }
+    });
+    inbound.append(form);
+    const upstream = card('导入上游配置', '选择本地 WireGuard .conf 文件。预览只展示地址、端点和路由范围。');
+    const file = field('WireGuard 配置文件', 'config', null, 'file');
+    const input = file.querySelector('input');
+    input.accept = '.conf';
+    const backend = qualitySelect('后端', 'backend', backends);
+    const preview = element('div');
+    const selection = element('div', null, 'v1-net-form');
+    selection.append(file, backend, button('预览配置', async () => {
+      const source = input.files[0];
+      if (!source || source.size > 15000) throw new Error('请选择不超过 15 KB 的 .conf 文件');
+      const data = {config: await source.text(), backend: backend.querySelector('select').value};
+      const result = await netCall(admin + '/upstreams/import', data);
+      const spec = result.preview;
+      preview.replaceChildren(compactTable(['隧道地址', 'DNS', '上游端点', 'AllowedIPs'], spec.peers.map(peer =>
+        [spec.addresses.join(', '), spec.dns.join(', '), peer.endpoint, peer.allowed_ips.join(', ')])));
+      if (caps.secrets_ready) preview.append(button('确认导入', async () => {
+        if (!await confirmDanger('导入 WireGuard 上游', '密钥将被加密保存，接口保持停用。')) return;
+        await netCall(admin + '/upstreams/import', {...data, confirm: true, fingerprint: result.fingerprint});
+        await reload();
+      }));
+      else preview.append(element('p', '配置 age 密钥后可保存此上游。', 'v1-net-note'));
+    }));
+    selection.addEventListener('change', () => preview.replaceChildren());
+    upstream.append(selection, preview);
+    const telemetry = card('Peer 握手与流量', '握手时间和接口累计字节来自 wg show。');
+    telemetry.append(compactTable(['Peer 公钥', '设备', '租约地址', '最后握手', '接收 B', '发送 B', '操作'], peers.map(peer =>
+      [peer.public_key, peer.device_id, peer.allowed_ips.join(', '), peer.observed?.last_handshake_at,
+        peer.observed?.rx_bytes, peer.observed?.tx_bytes, peer.lease_id ? button('撤销', async () => {
+          if (!await confirmDanger('撤销 WireGuard Peer', '撤销后这个租约的 WireGuard 连接将中断。')) return;
+          await netCall(admin + '/peers/' + encodeURIComponent(peer.lease_id), {confirm: true});
+          await reload();
+        }) : null])));
+    root.replaceChildren(info, list, inbound, upstream, telemetry);
+  }
+
   const renderers = {'net-ip': renderIp, 'net-egress': renderEgress, 'net-policy': renderPolicy, 'net-identity': renderIdentity,
-    'net-quality': renderQuality, 'net-upstream-health': renderUpstreamHealth, 'net-acceleration': renderAccelerationRecords};
+    'net-wireguard': renderWireGuard, 'net-quality': renderQuality, 'net-upstream-health': renderUpstreamHealth, 'net-acceleration': renderAccelerationRecords};
   window.hopworldNet = {
     async show(page) {
       const root = document.getElementById(roots[page]);
