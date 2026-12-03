@@ -4584,15 +4584,6 @@
         if (!core) { note('未找到此节点的发布内核，请刷新节点列表', {error: true}); return; }
         await openCoreProfile(core, {source: coreId, port: node.port, protocol}, node.profile_id);
         return;
-    if (action === 'probe-exit' && node?.core_id) {
-      exitRequest++;
-      exitForm.reset();
-      exitForm.dataset.nodeId = id;
-      exitSubmit.disabled = false;
-      exitStatus.textContent = '';
-      exitDialog.showModal();
-      return;
-    }
       }
       upstreamSelection = {id: node.id};
       upstreamNameForm.elements.alias.value = node.custom_name || '';
@@ -4600,6 +4591,15 @@
       upstreamNameSave.disabled = upstreamRemove.disabled = false;
       upstreamRemove.hidden = !node.manual;
       upstreamNameDialog.showModal();
+      return;
+    }
+    if (action === 'probe-exit' && node?.core_id) {
+      exitRequest++;
+      exitForm.reset();
+      exitForm.dataset.nodeId = id;
+      exitSubmit.disabled = false;
+      exitStatus.textContent = '';
+      exitDialog.showModal();
       return;
     }
     if (action === 'probe' && node) {
