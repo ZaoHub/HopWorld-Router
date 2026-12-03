@@ -1,0 +1,558 @@
+{
+  "commit": "3301ffc0f5bc5ce50b0b568e3230a099a599874a",
+  "compatible_package_major": 1,
+  "archive": "hopworld-runtime-3301ffc0f5bc5ce50b0b568e3230a099a599874a.tar.gz",
+  "archive_sha256": "6edeb67d25ae9cf7d2362af8aa3d1d6f9c225db6890dcaddb51b3d55a6c7ed04",
+  "files": [
+    {
+      "path": "deploy/debian/hopworld-router-tuic-traffic.sudoers",
+      "sha256": "8d155aaf10203b0531d1b0b7c4a0fbb224d8500e087d9a50f9279d188b9895f3",
+      "op": "add"
+    },
+    {
+      "path": "deploy/hopworld-acme-dns-hook.sh",
+      "sha256": "b6a374575bf7c130a7acef4286ec0e6d0706b521dbf06d9fd533b8553cc46f6f",
+      "op": "add"
+    },
+    {
+      "path": "deploy/hopworld-certbot-renew-hook.sh",
+      "sha256": "570a612e15d524fcfd1918eeab0b732e2554130333ada67b18cb2758deea3487",
+      "op": "add"
+    },
+    {
+      "path": "deploy/hopworld-install-runtime.sh",
+      "sha256": "0d8668807d88f12f70906f200f1225b852a373a48d058ece8ff811c515a885a9",
+      "op": "add"
+    },
+    {
+      "path": "deploy/hopworld-tuic-traffic",
+      "sha256": "e7d4540e51606a486645e9d8ef2964caf7d8ae39d2a031b524fb42a9111f1678",
+      "op": "add"
+    },
+    {
+      "path": "router/__init__.py",
+      "sha256": "5c2a88e292b03edf7d7d5fed737263bef1eca04ea50fa52cd24ab287b436d590",
+      "op": "add"
+    },
+    {
+      "path": "router/acme.py",
+      "sha256": "eeb1950262d2eb04d5599ef41932bce924d5ac4d9365568387c14fa289e1df49",
+      "op": "add"
+    },
+    {
+      "path": "router/acme_dns.py",
+      "sha256": "cc3f81ac7432df7bc85656ba006d3078bcba1d0c3552567aa7b7b33fd22cda41",
+      "op": "add"
+    },
+    {
+      "path": "router/acme_dns_hook.py",
+      "sha256": "f3346edfbcf7fb39b5581e4046999a5876a43317888defb23b76ca607266f7ae",
+      "op": "add"
+    },
+    {
+      "path": "router/admin_auth.py",
+      "sha256": "c7b89ffb08b834e8345e55f2996eb972a6f2032fad12fc9f989a78cad27eb6a5",
+      "op": "add"
+    },
+    {
+      "path": "router/autostart.py",
+      "sha256": "e17be5e5a1e5ade69ce54c32d47428ec4b0511d958eab915b95dfb291aa02b09",
+      "op": "add"
+    },
+    {
+      "path": "router/backup_archive.py",
+      "sha256": "6cfaca3a9adc34d8fdba9c98e6ee528530b3aa31d84cc4f48c7c5331a5116c41",
+      "op": "add"
+    },
+    {
+      "path": "router/clash.py",
+      "sha256": "c8a9bf70c49761c3e32029162d0fc0e9dbd4d7c4fc6b82b1da0f2e4919fe6bf3",
+      "op": "add"
+    },
+    {
+      "path": "router/components/adapter.py",
+      "sha256": "39c3d2d079c728871a9b6f7cb860f2d60c9a0221f26a08ab70a2fb29b56e943c",
+      "op": "add"
+    },
+    {
+      "path": "router/components/adapters/wireguard.py",
+      "sha256": "b349e497b939f330a6384713997b7178e6b9ceccc51d938e71f20a2affcda13b",
+      "op": "add"
+    },
+    {
+      "path": "router/components/catalog.json",
+      "sha256": "cf26db2c3d10bf4a72898c30f3c59c544c4a06649a6549a771ef5d3d3063ce5d",
+      "op": "add"
+    },
+    {
+      "path": "router/components/registry.py",
+      "sha256": "a35f89c057c9e8b95feb412fd2c909a04425e1fdf6c2ad9c4518934118fe3782",
+      "op": "add"
+    },
+    {
+      "path": "router/components/service.py",
+      "sha256": "a521d5cb7b7ccafe41f9a942c021e4eab57ac315ef62dadd54725deb4ecdd242",
+      "op": "add"
+    },
+    {
+      "path": "router/components/storage.py",
+      "sha256": "b48e049f6565c11867dc7705884254cb26e0cfec27f67273adfbb73c50a3a2c3",
+      "op": "add"
+    },
+    {
+      "path": "router/config.py",
+      "sha256": "f0ec1cb45913c0de0ccb1b5814a429cea874e27fa321178d73de50a90421ec03",
+      "op": "add"
+    },
+    {
+      "path": "router/core-lock.json",
+      "sha256": "5e3eb3ca5b4c27afe27d6c4c7335edf3721361b9da71b2a2d87bb720c7c774af",
+      "op": "add"
+    },
+    {
+      "path": "router/core_install.py",
+      "sha256": "4f929913b4598a3e6b47b8bc3b017b444a0d2a78d659a7b9ba803b55f251a1ed",
+      "op": "add"
+    },
+    {
+      "path": "router/core_process.py",
+      "sha256": "00f5018fdc55bb69a4199f83418c7b93dfd36ea90b97505b489a1dd00f6f1a6e",
+      "op": "add"
+    },
+    {
+      "path": "router/database_backup.py",
+      "sha256": "5109b2e872fe03183e86cdb3fc8f8f181c72fa37198d5036c9daecaa961d6677",
+      "op": "add"
+    },
+    {
+      "path": "router/ddns.py",
+      "sha256": "73963b5cc82e0caac44eb94caeeb6278f4b7e3ca1d4e6dfa5078e76e9ef949c8",
+      "op": "add"
+    },
+    {
+      "path": "router/direct_diagnostics.py",
+      "sha256": "2a9ea7c95c3c18dff054104c3de4138e2cfb62710a851d5cc0a03aebfcb102b4",
+      "op": "add"
+    },
+    {
+      "path": "router/dns_hints.py",
+      "sha256": "9e901dcbcb52c0618838eb8498d93fc27b416fffe4f780ac51d4e1254a810bd4",
+      "op": "add"
+    },
+    {
+      "path": "router/dns_verify.py",
+      "sha256": "1f1f1f6f9a2db436f79e064e4ab485b93d431e7bbc68cfb6b777fed01da8c1d7",
+      "op": "add"
+    },
+    {
+      "path": "router/egress_guard.py",
+      "sha256": "7dd0d468d87fb9198c7ea816f8116f8b8f8a7a627c9a133dedb52718e2d2fd66",
+      "op": "add"
+    },
+    {
+      "path": "router/gateway_namespace.py",
+      "sha256": "12cb70db565628f8255ffd0c09e32066b6fa5caf6dfbe66035d7e77c0993e82c",
+      "op": "add"
+    },
+    {
+      "path": "router/gateway_preflight.py",
+      "sha256": "6e0ab593735103f0dce4fa97a1ac3061646a86f6be72cb1bc267e486ab124845",
+      "op": "add"
+    },
+    {
+      "path": "router/gateway_status.py",
+      "sha256": "d8dd1f8ce5d58b7452f55e136598c11348ed1e4df45bc056cce0cfa201d77430",
+      "op": "add"
+    },
+    {
+      "path": "router/hysteria_service.py",
+      "sha256": "e7be52a3abd360538f07386f643d220cbfa28b355aba297dfe1ffa2470b286f5",
+      "op": "add"
+    },
+    {
+      "path": "router/ikev2_service.py",
+      "sha256": "ed5f48c8275cc088e87cfccbd6b4246cfad6ae977d17bf1ad2016befda687205",
+      "op": "add"
+    },
+    {
+      "path": "router/incremental_update.py",
+      "sha256": "6708c0aada3a64ad4277c75b90c584a60e26b3ebb048586684ed8f32b2b76da3",
+      "op": "add"
+    },
+    {
+      "path": "router/independent_core.py",
+      "sha256": "76a0beb2de507133b0fa2087c635c1808ea1a1c691e037096846e96909a7bf8b",
+      "op": "add"
+    },
+    {
+      "path": "router/linux_gateway.py",
+      "sha256": "4700d3d411260e190892213f9c05a9c8fe1a14bd03064de1a411393fa7109e82",
+      "op": "add"
+    },
+    {
+      "path": "router/local_node.py",
+      "sha256": "23aaae16410afa44cba34d9fdcf4e012bc43564b909926d47256977354363186",
+      "op": "add"
+    },
+    {
+      "path": "router/local_proxy_discovery.py",
+      "sha256": "2eb55a300e8eaebb0fc23c6b0dda8fbe7a97200c073e2c6d93c9492863d28296",
+      "op": "add"
+    },
+    {
+      "path": "router/management_access.py",
+      "sha256": "594e6f38cc98aafe1f68c6bf8ed50f7f4a3dce010df8d9625a5b0540677c4169",
+      "op": "add"
+    },
+    {
+      "path": "router/network/__init__.py",
+      "sha256": "4b22d7608c6148c1fa73fef83711b26cc88291ef374a66b3eeb5d82d6f303018",
+      "op": "add"
+    },
+    {
+      "path": "router/network/api.py",
+      "sha256": "c0a987e79f5d6c72cc7aace000b272460a3e15b0c64f5158c50cd8d4e2e2c144",
+      "op": "add"
+    },
+    {
+      "path": "router/network/dataplane_adapter.py",
+      "sha256": "1d7df8aed99db800de83631cc20eb7b88aa94c4243bfffeeeba607d88c9fae1c",
+      "op": "add"
+    },
+    {
+      "path": "router/network/egress_probe.py",
+      "sha256": "6e6fea873794b8ef2039ae93dda4e2fd632fd620922d4f1f3bf6f06adfd60c03",
+      "op": "add"
+    },
+    {
+      "path": "router/network/egress_registry.py",
+      "sha256": "8de8b7ffd879d50fcd62a195466d516142c80c37e2992538eaa214deaac3ec73",
+      "op": "add"
+    },
+    {
+      "path": "router/network/enrollment.py",
+      "sha256": "e1931a03a2ebcff4de1443bb026c3afb59a0c06e8771c8def0cc956d2cfef854",
+      "op": "add"
+    },
+    {
+      "path": "router/network/errors.py",
+      "sha256": "68039e5860f0307f5970f572fe37d839044dbff552d4a4b0c15dc34383371449",
+      "op": "add"
+    },
+    {
+      "path": "router/network/identity.py",
+      "sha256": "e34a22cb98b5bc1f05e1946a9b1135e1e3df44f127269be4715588787d04ce5a",
+      "op": "add"
+    },
+    {
+      "path": "router/network/ipam.py",
+      "sha256": "43b441988be78e503f99da150a7a29dce5845ef015d81c7e6bc265616d7421ec",
+      "op": "add"
+    },
+    {
+      "path": "router/network/leak_guard.py",
+      "sha256": "9844c04fb197fe10621056d0f9fe94ccc8e0a3bafc219e92f18b7e4a80fbc543",
+      "op": "add"
+    },
+    {
+      "path": "router/network/migrations.py",
+      "sha256": "06dc685a197f85ae5707e9789d440ca2ea58e2a381079161a3e7c39ad817e678",
+      "op": "add"
+    },
+    {
+      "path": "router/network/policy_compiler.py",
+      "sha256": "932ca71856201150da8c8d2912773775e7140a450e0b7c0a0c51da915e64c800",
+      "op": "add"
+    },
+    {
+      "path": "router/network/policy_engine.py",
+      "sha256": "865b4b09c5da448832adcd9c481068c781f28f4b73438668d765290218bb338b",
+      "op": "add"
+    },
+    {
+      "path": "router/network/quality.py",
+      "sha256": "112c4da80a93d1b290a7bd1742af8a54615fa959437351b9b46ee978b88084cb",
+      "op": "add"
+    },
+    {
+      "path": "router/network/quality_metrics.py",
+      "sha256": "688d28def29dc0ae7c195b59f2c86c4041ff42fb308b9779e9762a0e9d6177f6",
+      "op": "add"
+    },
+    {
+      "path": "router/network/quality_probe.py",
+      "sha256": "81422db1406555f40c19ff30b4e2c03b807e3222518101233b63d17cc41eeccf",
+      "op": "add"
+    },
+    {
+      "path": "router/network/quality_udp.py",
+      "sha256": "2c9d91c6456d68351d062d58793f1d29d14aff4abe92f80ad87fcc195a445b3d",
+      "op": "add"
+    },
+    {
+      "path": "router/network/wireguard/api.py",
+      "sha256": "f3f353ac5e23df691e05e5bd8eb2e5d0332a9be352666bae028082277376372f",
+      "op": "add"
+    },
+    {
+      "path": "router/network/wireguard/config.py",
+      "sha256": "102998644e4c18856efc02ae5517902858642e9378f0565ac6449f4038205e31",
+      "op": "add"
+    },
+    {
+      "path": "router/network/wireguard/migrations.py",
+      "sha256": "4e4ae6167a8d83d3372ea839054bc3e6b507a5de6be8cbbf1e5fa460a54d0557",
+      "op": "add"
+    },
+    {
+      "path": "router/network/wireguard/routing.py",
+      "sha256": "93da15942bfc1a7a5e876caf53d7269e28ae5db0e5c509018a70e01345dc0d8d",
+      "op": "add"
+    },
+    {
+      "path": "router/network/wireguard/runtime.py",
+      "sha256": "a64312d62e60d0785aee29a43e9ff177a9b3b0a5685a7e738bf0a756ff526f8c",
+      "op": "add"
+    },
+    {
+      "path": "router/network/wireguard/service.py",
+      "sha256": "6a97ceea6ec13558b38c3d68cf0dfbb3aa49827c2300a50338647d74c9a76418",
+      "op": "add"
+    },
+    {
+      "path": "router/network_security.py",
+      "sha256": "90abbf94a8912b92c44a9324bfd441fa9bab8311e5d7186b2f090da12d468561",
+      "op": "add"
+    },
+    {
+      "path": "router/node_export.py",
+      "sha256": "be9a7ebe1e37c48c2479e1f6733cfad1e9035d61bcd326a8adbb204900a878df",
+      "op": "add"
+    },
+    {
+      "path": "router/operation_history.py",
+      "sha256": "a99089740d7b3824880c17ad8673c9f47ff8f7852b98ab75e270884b4f6d0528",
+      "op": "add"
+    },
+    {
+      "path": "router/probe.py",
+      "sha256": "cdc264b93e7bfd3edb555187a478907b50ae6b6be91e3fe06c7f76c97d3ff1c3",
+      "op": "add"
+    },
+    {
+      "path": "router/public_endpoint.py",
+      "sha256": "dffb020f6ddacb90468e63a49b7f74e17fb955c4429915a27d62a94d92bee5af",
+      "op": "add"
+    },
+    {
+      "path": "router/public_subscription.py",
+      "sha256": "8f169fda0b4d13c6ed0a69b4424e033e3724f92c7ba5ab53da988521e288524b",
+      "op": "add"
+    },
+    {
+      "path": "router/public_urls.py",
+      "sha256": "5001f6a0e27f27e1fc1aa200e6e7ab2028ea88b742e761345bb4310abfaf3c74",
+      "op": "add"
+    },
+    {
+      "path": "router/publisher_traffic.py",
+      "sha256": "618887024fd21702111fe05340e2b613244981342a15852fc5e6a7c45432857e",
+      "op": "add"
+    },
+    {
+      "path": "router/ranking.py",
+      "sha256": "79582a35daa62f1be014514999962d612887d936a610a39edee0c4b50795b171",
+      "op": "add"
+    },
+    {
+      "path": "router/relay.py",
+      "sha256": "a588c8491ecdf817a2ad602a026e13297b81ff3766db4bf88cc6aaf6edb1794a",
+      "op": "add"
+    },
+    {
+      "path": "router/release_channel.py",
+      "sha256": "ea8a4806cfab6aeeefa4647013666d3fda861f86d8a4451bdffeb6444a03674d",
+      "op": "add"
+    },
+    {
+      "path": "router/reset_verifier.py",
+      "sha256": "2ad7c96bf424a812ec59464f2410877d47370f0cafa13a1e87997dea5790d020",
+      "op": "add"
+    },
+    {
+      "path": "router/root_exec.py",
+      "sha256": "6b1dafe1fd2ded0368f5b7751c63a10c4c7e6f3c3336f9cc680ee25845098840",
+      "op": "add"
+    },
+    {
+      "path": "router/runtime_artifact.py",
+      "sha256": "6ef1ad8ed86c9c5669eeae15ec18540f6b342b3e30a5cb5e2dff62dace5338f6",
+      "op": "add"
+    },
+    {
+      "path": "router/runtime_layout.py",
+      "sha256": "8d0f5c1efe8cedbd3e73a87e9b37d28006181c1e04e2f39148cc04d19f6782c1",
+      "op": "add"
+    },
+    {
+      "path": "router/security_dns.py",
+      "sha256": "8b4fcd8614693d30655db28a2b4552594cb167054f5e4b328c32a734d72fb10a",
+      "op": "add"
+    },
+    {
+      "path": "router/security_probe.py",
+      "sha256": "052f6f97db987fe9e90351c6db6310f9c0eba13358fe28a4414ce82b667391e1",
+      "op": "add"
+    },
+    {
+      "path": "router/server.py",
+      "sha256": "451d06eda4800ce24f732ee68c1875c636a989db52600641d0f6646684ff04e7",
+      "op": "add"
+    },
+    {
+      "path": "router/singbox_service.py",
+      "sha256": "ab45560c5a2e2b86616abfa72eb66b35f1abd30103ec85ea02ea2ac070408075",
+      "op": "add"
+    },
+    {
+      "path": "router/static/app.js",
+      "sha256": "755fccb6a2d2b19d76139c883fc567cce60c6feaea4c209f28ec91dc4ac85d82",
+      "op": "add"
+    },
+    {
+      "path": "router/static/first-login.js",
+      "sha256": "3587812080d3401769f10c197fcd57989bd4d1db3ff537e0ecacf2afc6e39283",
+      "op": "add"
+    },
+    {
+      "path": "router/static/index.html",
+      "sha256": "1d48dba12842147ae61da01b83f28e261c47c2caaf82d6225e0af58db299ff7d",
+      "op": "add"
+    },
+    {
+      "path": "router/static/login.css",
+      "sha256": "6624586463c0d5a131a1844b30e2b3bb1e7b2779b79ea138960c1989867bf19c",
+      "op": "add"
+    },
+    {
+      "path": "router/static/login.html",
+      "sha256": "01a5e52855366824c470308101ab4e965ea191f9ae37f38885401b21b5194252",
+      "op": "add"
+    },
+    {
+      "path": "router/static/login.js",
+      "sha256": "2f47de5f811ae08e9756936ef25d252d8630860c78d466d71bb3d37f46723190",
+      "op": "add"
+    },
+    {
+      "path": "router/static/logo.png",
+      "sha256": "6ae64d07545e43c3fbfde3aab21e726e8e6219ce6f479a7851190cc8ff930df2",
+      "op": "add"
+    },
+    {
+      "path": "router/static/qrcode.js",
+      "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",
+      "op": "add"
+    },
+    {
+      "path": "router/static/style.css",
+      "sha256": "e73937c895e6300efb89bb686f5bdb1d0188c7967158ed71cf57cf1a0566aa7c",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-about.js",
+      "sha256": "e72fed33c82122ae65e92ef0ebc08d0417643be6c8190fb88fe0e5ba48a311f3",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-components.js",
+      "sha256": "93c2459c076fa5902f4cff66cf2530d45c76140fc35ffa0357d6b3f2a356aa30",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-icons.js",
+      "sha256": "efec393f966749113e654a9d4032561e6ee36982548352fc4f1198bca99ceab3",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-net.js",
+      "sha256": "b6dd1209798d629446a3bdad4cf5378c1f314123f2f644175402fa0361fb7014",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-overview-secret.js",
+      "sha256": "1d007a2ec7a727d05797e068649ec47f1fe85cbccb54a86377bfb08d49284b1d",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-theme-neon-fusion.css",
+      "sha256": "ce3a9ec76e793918a0d30935ea8d253130332da3649151a2bb99f5bb63c3c287",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1-theme.js",
+      "sha256": "00823380a6dc38fbf6aaab7f24f6ea34ac6aa64a33db7bf7d7e03b2034bb21e4",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1.css",
+      "sha256": "43728f41a8b91c6616d9c8fa1f5f7cc97b1d566d9a820efb826a04a5613cf942",
+      "op": "add"
+    },
+    {
+      "path": "router/static/v1.js",
+      "sha256": "724ab88992f2de6d5e0800034d1831e4d3ef8e6e1a014ca1f5d5f1ce83cd8903",
+      "op": "add"
+    },
+    {
+      "path": "router/subscription.py",
+      "sha256": "c2df98df300734923838d3f1344ec8abac01e851782a7b9e2bf1da498a61f222",
+      "op": "add"
+    },
+    {
+      "path": "router/subscription_reset.py",
+      "sha256": "9e57e4e55d4d447da0dd84ff3bc5d3bdc5e2b20658392a81f370549fdaa15137",
+      "op": "add"
+    },
+    {
+      "path": "router/system_info.py",
+      "sha256": "b94fe8ca7c013e0b0651b0b0a3a2f8021b0b56f6cdfa45cef4ad76ddc704d5de",
+      "op": "add"
+    },
+    {
+      "path": "router/system_update.py",
+      "sha256": "4d32cad41fd76bd1afb04fec1eea57d4f6493d50b37d760a77902ba6859be8e4",
+      "op": "add"
+    },
+    {
+      "path": "router/traffic_history.py",
+      "sha256": "dc4af6738fc280ed45d89ba97abf92018d5498d083db3707ec564015ba290363",
+      "op": "add"
+    },
+    {
+      "path": "router/tuic_traffic.py",
+      "sha256": "daf1c5354786d3222c4fc3632351b6872ef9069c3e5b35317ccb9e58ccf10ee7",
+      "op": "add"
+    },
+    {
+      "path": "router/uninstall.py",
+      "sha256": "da02561472f6cfee6d7e14a372f77c2f31469357648d824b9c3d0be2e64fbe56",
+      "op": "add"
+    },
+    {
+      "path": "router/update_center.py",
+      "sha256": "6be4fb7be044d4db8e9ab0732f6379dfc2ec6e1287bc80adf7257d84d64112c5",
+      "op": "add"
+    },
+    {
+      "path": "router/version.py",
+      "sha256": "d45554f8e7d2c9376ce177d4dc76ace0a5b0bfe01b421f2b68316a55dc0f9d37",
+      "op": "add"
+    },
+    {
+      "path": "router/xray_service.py",
+      "sha256": "2460b96191e2f9ce2a68f116ac3913e489e3552be08932bce27a07b138619de0",
+      "op": "add"
+    }
+  ]
+}
