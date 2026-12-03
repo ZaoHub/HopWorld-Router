@@ -168,6 +168,41 @@
     return wrap;
   }
 
+  function ipSettingsDialog(section, key, title, body) {
+    const opener = element('button', title, 'primary');
+    opener.type = 'button';
+    opener.id = `v1-net-ip-open-${key}`;
+    const dialog = element('dialog', null, 'v1-dialog v1-net-settings-dialog');
+    const heading = element('h2', title);
+    heading.id = `v1-net-ip-title-${key}`;
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const close = element('button', '关闭', 'secondary');
+    close.type = 'button';
+    close.addEventListener('click', () => dialog.close());
+    const header = element('header');
+    header.append(heading, close);
+    dialog.append(header, body);
+    opener.setAttribute('aria-haspopup', 'dialog');
+    opener.addEventListener('click', () => dialog.showModal());
+    dialog.addEventListener('click', event => {
+      if (event.target.closest('a[href^="#"]')) dialog.close();
+    });
+    section.querySelector('.v1-panel-head').append(opener);
+    section.append(dialog);
+    return dialog;
+  }
+
+  function ipSetupLink(text, page) {
+    const link = element('a', text);
+    link.href = `#${page}`;
+    return link;
+  }
+
+  async function refreshIp(key) {
+    await window.hopworldNet.show('net-ip');
+    document.getElementById(`v1-net-ip-open-${key}`)?.focus();
+  }
+
   async function renderIp(root) {
     const [data, devices, exits, peers] = await Promise.all([
       netCall('/api/v1/net/admin/ip-pools'),
@@ -178,46 +213,76 @@
     const networkName = id => ((data.networks || []).find(item => item.id === id) || {}).name;
     const deviceName = id => ((devices.devices || []).find(item => item.id === id) || {}).name;
     const form = element('form', null, 'v1-net-form');
+    const usedPools = (data.pools || []).filter(pool => pool.family === 'ipv4' || !pool.cidr.includes(':'));
+    const firstPool = !usedPools.length;
     form.append(
-      field('名称', 'name', 'home'),
-      field('网段', 'cidr', '10.253.1.0/24'),
-      field('网关', 'gateway', '10.253.1.1'),
+      field('名称', 'name', firstPool ? 'home' : ''),
+      field('网段', 'cidr', firstPool ? '10.253.1.0/24' : ''),
+      field('网关', 'gateway', firstPool ? '10.253.1.1' : ''),
       field('租期秒数', 'lease_ttl_seconds', '86400', 'number'),
     );
+    form.elements.name.required = true;
+    form.elements.cidr.required = true;
+    form.elements.cidr.placeholder = '例如 10.253.2.0/24';
+    form.elements.gateway.placeholder = '可留空，使用网段的默认网关';
+    form.elements.lease_ttl_seconds.required = true;
+    form.elements.lease_ttl_seconds.min = '60';
     const risk = element('label', null, 'v1-checkbox v1-net-check v1-net-wide');
     const box = element('input');
     box.type = 'checkbox';
     box.name = 'accept_unverified_conflict';
-    box.checked = data.conflict_check !== 'complete';
-    risk.append(box, document.createTextNode(' 本机网段未能完整读取时，我知道这不是无冲突保证'));
+    risk.append(box, document.createTextNode(' 本机网段读取不完整，我已在服务器侧核对所填网段'));
     const status = statusLine();
+    status.setAttribute('role', 'status');
     const submit = element('button', '创建地址池', 'primary');
     submit.type = 'submit';
     const actions = element('div', null, 'v1-actions v1-net-wide');
     actions.append(submit);
-    form.append(risk, actions, status);
+    if (data.conflict_check !== 'complete') form.append(risk);
+    form.append(actions, status);
+    const poolCard = card('地址池', '从私有网段给设备分配虚拟 IP。');
+    const poolDialog = ipSettingsDialog(poolCard, 'pool', '创建地址池', form);
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (submit.disabled) return;
       const input = Object.fromEntries(new FormData(form));
+      const cidr = input.cidr.trim();
+      const duplicate = usedPools.find(pool => pool.cidr === cidr);
+      if (duplicate) {
+        showError(status, new Error(`网段 ${cidr} 已在「${networkName(duplicate.network_id) || '地址池'}」中，可直接使用。`));
+        form.elements.cidr.focus();
+        return;
+      }
+      if (data.conflict_check !== 'complete' && !box.checked) {
+        showError(status, new Error('请核对网段后勾选确认。'));
+        box.focus();
+        return;
+      }
       submit.disabled = true;
+      status.classList.remove('is-error');
+      status.textContent = '正在创建地址池…';
       try {
         await netCall('/api/v1/net/admin/ip-pools', {
-          name: input.name,
-          cidr: input.cidr,
-          gateway: input.gateway,
+          name: input.name.trim(),
+          cidr,
+          gateway: input.gateway.trim() || undefined,
           family: 'ipv4',
           lease_ttl_seconds: Number(input.lease_ttl_seconds),
           accept_unverified_conflict: box.checked,
         });
-        window.hopworldNet.show('net-ip');
+        poolDialog.close();
+        await refreshIp('pool');
       } catch (error) {
-        showError(status, error);
+        showError(status, error.code === 'IP_CONFLICT'
+          ? new Error('这个网段与已有地址池或服务器网络重叠，请换一个私有网段。') : error);
         submit.disabled = false;
       }
     });
     const pools = table(['网络', '网段', '已用', '可用', '利用率', '冲突检查'], (data.pools || []).map(pool => [
       networkName(pool.network_id), pool.cidr, pool.used, pool.usable, percent(pool.utilization), label(data.conflict_check),
     ]));
+    const leaseFeedback = statusLine();
+    leaseFeedback.setAttribute('role', 'status');
     const leases = table(['地址', '设备', '状态', '静态', '证据', '到期', ''], (data.leases || []).map(lease => {
       const button = element('button', '释放', 'secondary');
       button.type = 'button';
@@ -225,41 +290,50 @@
       button.addEventListener('click', async () => {
         if (!await confirmDanger('释放租约', `确认释放 ${lease.address}。静态地址也要等隔离期结束后才能再次分配。`)) return;
         try { await netCall(`/api/v1/net/admin/leases/${lease.id}/release`, {confirm: true}); }
-        catch (error) { showError(status, error); return; }
-        window.hopworldNet.show('net-ip');
+        catch (error) { showError(leaseFeedback, error); return; }
+        await refreshIp('bind');
       });
       return [lease.address, deviceName(lease.device_id), label(lease.state), lease.is_static ? '是' : '否', '配置', lease.expires_at, button];
     }));
-    const staticForm = element('form', null, 'v1-net-form');
     const eligible = (devices.devices || []).filter(item => item.assignment_kind === 'l3_tunnel' && item.status === 'active')
       .map(item => [item.id, item.name]);
-    staticForm.append(namedSelect('设备', 'device_id', eligible, '还没有可绑定的三层设备'), field('静态地址', 'address', ''));
-    const bind = element('button', '绑定静态地址', 'primary');
-    bind.type = 'submit';
-    bind.disabled = !eligible.length;
-    const staticActions = element('div', null, 'v1-actions v1-net-wide');
-    const staticStatus = statusLine();
-    staticActions.append(bind);
-    staticForm.append(staticActions, staticStatus);
-    staticForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      const input = Object.fromEntries(new FormData(staticForm));
-      if (!input.device_id || !input.address) return;
-      if (!await confirmDanger('绑定静态地址', `${input.address} 会固定给这台设备，不会因租期到期被回收。`)) return;
-      bind.disabled = true;
-      try {
-        await netCall('/api/v1/net/admin/static-leases', {device_id: input.device_id, address: input.address});
-        window.hopworldNet.show('net-ip');
-      } catch (error) {
-        showError(staticStatus, error);
-        bind.disabled = false;
-      }
-    });
-    const poolCard = card('地址池');
-    poolCard.append(form, pools);
-    const leaseCard = card('租约', '释放前需要再次确认。固定地址不会因为租期到期被自动回收。');
-    leaseCard.append(staticForm, leases);
-    root.replaceChildren(poolCard, virtualNodeCard(data, devices, exits, peers), leaseCard);
+    const leaseCard = card('租约', '固定地址会保留给设备，直到手动释放。');
+    if (!eligible.length) {
+      const prompt = element('p', '绑定静态地址前，请先配对支持三层隧道的设备。 ', 'v1-net-settings-content');
+      prompt.append(ipSetupLink('前往设备配对', 'net-identity'));
+      ipSettingsDialog(leaseCard, 'bind', '绑定静态地址', prompt);
+    } else {
+      const staticForm = element('form', null, 'v1-net-form');
+      staticForm.append(namedSelect('设备', 'device_id', eligible, ''), field('静态地址', 'address', ''));
+      staticForm.elements.address.required = true;
+      const bind = element('button', '保存绑定', 'primary');
+      bind.type = 'submit';
+      const staticActions = element('div', null, 'v1-actions v1-net-wide');
+      const staticStatus = statusLine();
+      staticStatus.setAttribute('role', 'status');
+      staticActions.append(bind);
+      staticForm.append(staticActions, staticStatus);
+      const staticDialog = ipSettingsDialog(leaseCard, 'bind', '绑定静态地址', staticForm);
+      staticForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (bind.disabled) return;
+        const input = Object.fromEntries(new FormData(staticForm));
+        bind.disabled = true;
+        staticStatus.classList.remove('is-error');
+        staticStatus.textContent = '正在保存绑定…';
+        try {
+          await netCall('/api/v1/net/admin/static-leases', {device_id: input.device_id, address: input.address.trim()});
+          staticDialog.close();
+          await refreshIp('bind');
+        } catch (error) {
+          showError(staticStatus, error);
+          bind.disabled = false;
+        }
+      });
+    }
+    poolCard.append(pools);
+    leaseCard.append(leaseFeedback, leases);
+    root.replaceChildren(virtualNodeCard(data, devices, exits, peers), poolCard, leaseCard);
   }
 
   function virtualNodeCard(data, deviceData, exits, peerData) {
@@ -269,10 +343,30 @@
     const peers = new Set(peerData.peers.filter(peer => peer.observed).map(peer => peer.lease_id));
     const leases = new Map(data.leases.filter(lease => lease.state === 'active' && !lease.address.includes(':') &&
       peers.has(lease.id) && knownDevices.get(lease.device_id)?.status === 'active').map(lease => [lease.id, lease]));
-    const countryNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['zh-CN'], {type: 'region'}) : null;
-    const regions = [...new Set(exits.pools.map(pool => pool.country_code))].sort();
     const nodes = new Map(exits.nodes.filter(node => node.kind === 'wireguard_peer' && node.status === 'verified' &&
       node.measured.ip_family === 'ipv4' && node.measured.tcp_ok).map(node => [node.id, node]));
+    const usablePools = exits.pools.filter(pool => pool.node_ids.some(id => nodes.get(id)?.country_code === pool.country_code));
+    const prerequisites = element('ul', null, 'v1-net-readiness');
+    const ready = [
+      [exits.wireguard_routing, '隔离 WireGuard IPv4 网关已启用', '服务器端尚未启用隔离 WireGuard IPv4 网关。', '查看网关条件', 'net-wireguard'],
+      [leases.size, `${leases.size} 个 IPv4 租约可发布`, '需要配对设备、分配 IPv4 地址并注册 WireGuard Peer。', '前往设备配对', 'net-identity'],
+      [usablePools.length, `${usablePools.length} 个出口池已核验`, '需要创建含已核验 IPv4 WireGuard 出口的地区池。', '前往出口 IP 池', 'net-egress'],
+    ];
+    for (const [available, summary, instruction, linkText, page] of ready) {
+      const row = element('li', available ? summary : instruction);
+      if (!available) row.append(' ', ipSetupLink(linkText, page));
+      prerequisites.append(row);
+    }
+    section.append(prerequisites);
+    if (ready.some(([available]) => !available)) {
+      const guide = element('div', null, 'v1-net-settings-content');
+      guide.append(element('p', '完成以下配置后，即可在这里选择虚拟 IP 和地区。'), prerequisites.cloneNode(true));
+      ipSettingsDialog(section, 'publish', '发布节点', guide);
+      return section;
+    }
+
+    const countryNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['zh-CN'], {type: 'region'}) : null;
+    const regions = [...new Set(usablePools.map(pool => pool.country_code))].sort();
     const ipTypes = {'': '不限', residential: label('residential'), hosting: label('hosting')};
 
     form.append(
@@ -285,7 +379,7 @@
     const pool = form.elements.egress_pool_id;
     const status = statusLine();
     status.setAttribute('aria-live', 'polite');
-    const publish = element('button', '发布节点', 'primary');
+    const publish = element('button', '确认发布', 'primary');
     let publishing = false;
     publish.type = 'submit';
     const actions = element('div', null, 'v1-actions v1-net-wide');
@@ -297,7 +391,7 @@
       const country = form.elements.country_code.value;
       const type = form.elements.ip_type.value;
       pool.replaceChildren();
-      exits.pools.filter(item => item.country_code === country && item.node_ids.some(id => {
+      usablePools.filter(item => item.country_code === country && item.node_ids.some(id => {
         const node = nodes.get(id);
         return node?.country_code === country && (!type || node.measured.ip_type === type);
       })).forEach(item => {
@@ -309,11 +403,9 @@
       if ([...pool.options].some(option => option.value === previous)) pool.value = previous;
       placeholder(pool, '所选地区暂无匹配出口');
       pool.disabled = !available;
-      publish.disabled = publishing || !exits.wireguard_routing || !leases.size || !available;
+      publish.disabled = publishing || !available;
       status.classList.remove('is-error');
-      status.textContent = !exits.wireguard_routing ? '请先启用隔离的 WireGuard IPv4 网关。'
-        : !leases.size ? '请先绑定 IPv4 租约并注册 WireGuard Peer。'
-        : !available ? '当前地区或类型没有已核验的 IPv4 出口。' : '';
+      status.textContent = available ? '' : '当前地区没有符合所选类型的 IPv4 出口。';
     }
 
     form.elements.country_code.addEventListener('change', updatePools);
@@ -342,7 +434,7 @@
         publish.disabled = pool.disabled;
       }
     });
-    section.append(form);
+    ipSettingsDialog(section, 'publish', '发布节点', form);
     return section;
   }
 
