@@ -1,5 +1,6 @@
 """Verify scoped routing, NAT, DNS and fail-closed behavior in disposable Linux namespaces."""
 
+import base64
 from contextlib import ExitStack
 from datetime import timedelta
 import json
@@ -10,19 +11,23 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from http.server import ThreadingHTTPServer
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from router.network import egress_registry, enrollment, identity, ipam, policy_engine
 from router.network.errors import NetError, iso
-from router.server import Store
+from router.server import Store, make_handler
 from tests.e2e_wireguard import ROUTER_NS, CLIENT_NS, call, client
 
 TARGET = '93.184.216.34'
 UNDERLAY = '192.0.2.1'
-EGRESSES = ('hwr-l3-exit1', 'hwr-l3-exit2')
+EGRESSES = ('hwr-l3-exit1', 'hwr-l3-exit2', 'hwr-l3-exit3')
 
 ECHO = """
 import json, socket, ssl, sys, threading
-target, gateway, folder, index = sys.argv[1:]
+target, gateway, folder, index, country = sys.argv[1:]
 def echo(bind):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
         listener.bind(bind)
@@ -42,7 +47,8 @@ with socket.create_server((target, 443)) as listener:
         try:
             with ctx.wrap_socket(raw, server_side=True) as conn:
                 conn.recv(4096)
-                body = json.dumps({'ip': '8.8.4.' + index, 'country_code': 'JP', 'geo_source': 'isolated fixture'}).encode()
+                body = json.dumps({'ip': '8.8.4.' + index, 'country_code': country, 'geo_source': 'isolated fixture',
+                                   'ip_type': 'residential' if country == 'JP' else 'hosting'}).encode()
                 header = f'HTTP/1.1 200 OK\\r\\nContent-Length: {len(body)}\\r\\nX-Tunnel-Source: {peer[0]}\\r\\nConnection: close\\r\\n\\r\\n'
                 conn.sendall(header.encode() + body)
         except OSError:
@@ -52,7 +58,9 @@ with socket.create_server((target, 443)) as listener:
 REQUEST = """
 import socket, ssl, sys
 ctx=ssl.create_default_context()
-with ctx.wrap_socket(socket.create_connection((sys.argv[1], 443), timeout=2), server_hostname='echo.test') as sock:
+source = (sys.argv[2], 0) if len(sys.argv) > 2 else None
+with ctx.wrap_socket(socket.create_connection((sys.argv[1], 443), timeout=2, source_address=source),
+                     server_hostname='echo.test') as sock:
     sock.sendall(b'GET / HTTP/1.1\\r\\nHost: echo.test\\r\\nConnection: close\\r\\n\\r\\n')
     print(sock.recv(4096).decode())
 """
@@ -82,9 +90,9 @@ def worker(directory):
     network = store.network
     service = network.wireguard
     assert service.runtime.capabilities()['gateway_forwarding']
-    parent = ipam.create_pool(network, 'e2e', {'name': 'test', 'cidr': '10.253.42.0/24',
+    parent = ipam.create_pool(network, 'e2e', {'name': 'JP', 'cidr': '10.253.42.0/24',
                               'isolation_scope': 'l3-e2e', 'accept_unverified_conflict': True})
-    ipam.create_pool(network, 'e2e', {'name': 'test', 'family': 'ipv6',
+    ipam.create_pool(network, 'e2e', {'name': 'JP', 'family': 'ipv6',
                      'isolation_scope': 'l3-e2e', 'accept_unverified_conflict': True})
     code = enrollment.create_pairing(network, 'e2e')['code']
     enrolled = enrollment.enroll(network, {'pairing_code': code, 'name': 'linux', 'platform': 'linux',
@@ -116,12 +124,12 @@ def worker(directory):
     client('ping', '-6', '-c', '1', '-W', '2', gateway6)
 
     def request():
-        return client(sys.executable, '-c', REQUEST, TARGET, check=False)
+        return client(sys.executable, '-c', REQUEST, TARGET, lease['address'], check=False)
 
     assert request().returncode
     outs, pools, nodes_by_exit = [], [], []
     with ExitStack() as stack:
-        for index, ns in enumerate(EGRESSES, start=1):
+        def create_exit(index, ns, country):
             subnet = f'10.199.{index}'
             local_key, local_public = key(directory, f'out{index}')
             peer_key, peer_public = key(directory, f'exit{index}')
@@ -137,7 +145,6 @@ AllowedIPs = 0.0.0.0/0
             draft = service.import_upstream({'config': out, 'backend': backend})
             upstream = service.import_upstream({'config': out, 'backend': backend,
                                                'confirm': True, 'fingerprint': draft['fingerprint']})['interface']
-            outs.append(upstream)
             for command in (
                 ('ip', 'link', 'add', 'wgexit', 'type', 'wireguard'),
                 ('wg', 'set', 'wgexit', 'private-key', str(peer_key), 'listen-port', '52000',
@@ -148,25 +155,33 @@ AllowedIPs = 0.0.0.0/0
             ):
                 call('ip', 'netns', 'exec', ns, *command)
             echo = subprocess.Popen(['ip', 'netns', 'exec', ns, sys.executable, '-c', ECHO,
-                                     TARGET, f'{subnet}.1', str(directory), str(index)], stdout=subprocess.PIPE)
+                                     TARGET, f'{subnet}.1', str(directory), str(index), country], stdout=subprocess.PIPE)
             stack.callback(echo.wait, 5)
             stack.callback(echo.terminate)
             assert echo.stdout.readline() == b'ready\n'
             service.lifecycle(upstream['id'], 'apply', {'confirm': True})
             nodes = egress_registry.add_node(network, 'e2e', {'kind': 'wireguard_peer',
-                         'upstream_ref': upstream['id'], 'country_code': 'JP'})
+                         'upstream_ref': upstream['id'], 'country_code': country})
             node = next(n for n in nodes if n['upstream_ref'] == upstream['id'])
-            nodes_by_exit.append(node['id'])
             observed = egress_registry.probe(network, 'e2e', node['id'])
             assert observed['status'] == 'verified' and observed['udp_ok'], observed
-            egress_registry.save_pool(network, 'e2e', {'name': ns, 'country_code': 'JP', 'node_ids': [node['id']]})
-            pools.append(next(p['id'] for p in egress_registry.pools_for_device(network)['egress_pools'] if p['name'] == ns))
+            assert observed['country_code'] == country, observed
+            result = egress_registry.save_pool(network, 'e2e', {'name': ns, 'country_code': country, 'node_ids': [node['id']]})
+            pool_id = next(pool['id'] for pool in result['pools'] if pool['name'] == ns)
+            return upstream, node['id'], pool_id
+
+        for index, ns in enumerate(EGRESSES[:2], start=1):
+            upstream, node_id, pool_id = create_exit(index, ns, 'JP')
+            outs.append(upstream)
+            nodes_by_exit.append(node_id)
+            pools.append(pool_id)
 
         for index, pool in enumerate(pools, start=1):
             policy_engine.select(network, device, {'route_mode': 'router_gateway', 'country_code': 'JP',
                                  'egress_pool_id': pool, 'require_udp': True}, 'e2e')
             config = service.client_config(device)
             assert config['scope'] == 'policy_gateway' and config['peer']['allowed_ips'] == ['0.0.0.0/0', '::/0']
+            assert lease['address'] + '/32' in config['interface']['address']
             print(f'Checking TLS, DNS and IPv6 guard for exit {index}', flush=True)
             response = request()
             assert response.returncode == 0 and f'X-Tunnel-Source: 10.199.{index}.2'.encode() in response.stdout, response
@@ -176,6 +191,67 @@ AllowedIPs = 0.0.0.0/0
             assert client(sys.executable, '-c', DNS, TARGET, check=False).returncode
             assert client(sys.executable, '-c', DNS, '198.18.10.1', check=False).returncode
         print('IPv4 NAT switched between two authenticated WireGuard exits; DNS used only the selected gateway', flush=True)
+        assert Path('/proc/sys/net/ipv4/conf/all/rp_filter').read_text().strip() == '1'
+        print(f'JP test node used assigned virtual IP {lease["address"]}', flush=True)
+
+        _, us_node, us_exit = create_exit(3, EGRESSES[2], 'US')
+        us_network = ipam.create_pool(network, 'e2e', {'name': 'US', 'cidr': '10.253.43.0/24',
+                                     'isolation_scope': 'l3-e2e', 'accept_unverified_conflict': True})
+        us_pairing = enrollment.create_pairing(network, 'e2e')['code']
+        us_identity = enrollment.enroll(network, {'pairing_code': us_pairing, 'name': 'us-node',
+            'platform': 'linux', 'public_key': 'us-test-device-identity',
+            'features': ['l3_tunnel', 'wireguard', 'dns_guard', 'kill_switch']}, '192.0.2.2')
+        us_device = identity.authenticate(network, us_identity['token'])
+        us_lease = ipam.bind_static(network, 'e2e', us_device['id'], '10.253.43.20')
+        us_gateway = service.create({'network_id': us_network['network_id'], 'backend': backend,
+                                     'listen_port': 51821, 'endpoint': UNDERLAY + ':51821'})
+        us_key, us_public_key = key(directory, 'us-client')
+        service.register(us_device, {'wg_public_key': us_public_key, 'idempotency_key': 'us-test-peer',
+                                     'lease_id': us_lease['id'],
+                                     'policy_revision': policy_engine.publish(network, us_device['id'])['revision']})
+        service.lifecycle(us_gateway['id'], 'apply', {'confirm': True})
+        with ThreadingHTTPServer(('127.0.0.1', 0), make_handler(store, 'virtual-node-test-password')) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f'http://127.0.0.1:{server.server_port}'
+                credentials = base64.b64encode(b'admin:virtual-node-test-password').decode()
+                payload = {'device_id': us_device['id'], 'lease_id': us_lease['id'], 'country_code': 'US',
+                           'egress_pool_id': us_exit, 'expected_revision': policy_engine.publish(network, us_device['id'])['revision']}
+                for ip_type, expected in (('residential', 409), ('hosting', 200), ('hosting', 409)):
+                    req = Request(base + '/api/v1/net/admin/virtual-nodes',
+                                  data=json.dumps({**payload, 'ip_type': ip_type}).encode(),
+                                  headers={'Content-Type': 'application/json', 'Authorization': 'Basic ' + credentials,
+                                           'Origin': base})
+                    try:
+                        with urlopen(req, timeout=8) as reply:
+                            assert reply.status == expected, reply.status
+                            policy = json.load(reply)
+                            assert policy['fallback'] == 'block' and policy['assignment']['ipv4'] == '10.253.43.20/32'
+                            assert policy['selection']['ip_type'] == 'hosting'
+                    except HTTPError as error:
+                        with error:
+                            assert error.code == expected, (error.code, error.read())
+            finally:
+                server.shutdown()
+                thread.join()
+        us_config = service.client_config(us_device)
+        assert us_config['interface']['address'] == [us_lease['address'] + '/32']
+        assert us_config['scope'] == 'policy_gateway'
+        client('ip', 'link', 'add', 'wgclientus', 'type', 'wireguard')
+        client('wg', 'set', 'wgclientus', 'private-key', str(us_key), 'peer', us_config['peer']['public_key'],
+               'endpoint', us_config['peer']['endpoint'], 'allowed-ips', ','.join(us_config['peer']['allowed_ips']))
+        client('ip', 'address', 'add', us_config['interface']['address'][0], 'dev', 'wgclientus')
+        client('ip', 'link', 'set', 'wgclientus', 'up')
+        client('ip', 'route', 'replace', TARGET + '/32', 'dev', 'wgclientus')
+        us_response = client(sys.executable, '-c', REQUEST, TARGET, us_lease['address'])
+        assert b'X-Tunnel-Source: 10.199.3.2' in us_response.stdout, us_response
+        assert b'"country_code": "US"' in us_response.stdout, us_response
+        assert request().returncode, 'JP lease reached the US gateway through a peer to which it was not assigned'
+        client('ip', 'route', 'replace', TARGET + '/32', 'dev', 'wgclient')
+        jp_response = request()
+        assert b'X-Tunnel-Source: 10.199.2.2' in jp_response.stdout and b'"country_code": "JP"' in jp_response.stdout, jp_response
+        print(f'US test node used reserved virtual IP {us_lease["address"]}; peer rejected the JP source', flush=True)
         service.lifecycle(outs[1]['id'], 'stop', {'confirm': True})
         assert request().returncode
         fallback = call(sys.executable, '-c', REQUEST, TARGET)
@@ -224,7 +300,8 @@ AllowedIPs = 0.0.0.0/0
         call('ip', '-n', EGRESSES[failed], 'link', 'set', 'wgexit', 'down')
         instant = net.now()
         net.now = lambda: instant + timedelta(seconds=65)
-        wg._probe_due[nodes_by_exit[alternate]] = time.monotonic() + 60
+        probe_later = time.monotonic() + 60
+        wg._probe_due.update({nodes_by_exit[alternate]: probe_later, us_node: probe_later})
         wg.refresh_egress()
         assert f'X-Tunnel-Source: 10.199.{alternate + 1}.2'.encode() in request().stdout
         assert net.quality.events({}, device_id=device['id'])['events'][0]['details_redacted']['reason'] == 'wireguard_failure'
@@ -277,6 +354,8 @@ def run():
         call('ip', 'netns', 'exec', ROUTER_NS, 'sysctl', '-qw', 'net.ipv6.conf.all.forwarding=1')
         call('ip', 'netns', 'exec', ROUTER_NS, 'ping', '-6', '-c', '1', '-W', '2', '2001:db8::1')
         call('ip', 'netns', 'exec', ROUTER_NS, 'sysctl', '-qw', 'net.ipv4.ip_forward=1')
+        for scope in ('all', 'default'):
+            call('ip', 'netns', 'exec', ROUTER_NS, 'sysctl', '-qw', f'net.ipv4.conf.{scope}.rp_filter=1')
         call('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=echo.test',
              '-addext', 'subjectAltName=DNS:echo.test', '-out', root + '/cert.pem', '-keyout', root + '/key.pem')
         identity_path = root + '/age.identity'

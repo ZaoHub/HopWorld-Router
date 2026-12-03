@@ -88,6 +88,9 @@ def builtin(store, node):
     }
 
 
+IP_TYPES = ('residential', 'hosting')
+
+
 def classify(node, result, local_ips):
     tcp_ok = bool(result.get('tcp_ok'))
     udp_ok = bool(result.get('udp_ok'))
@@ -127,6 +130,7 @@ def _row(observed, family, geo, country, tcp_ok, udp_ok, result, status, reason)
         'rtt_ms': result.get('rtt_ms'),
         'loss': result.get('loss'),
         'status': status,
+        'ip_type': result.get('ip_type') if status == 'verified' and result.get('ip_type') in IP_TYPES else None,
         'reason': reason,
     }
 

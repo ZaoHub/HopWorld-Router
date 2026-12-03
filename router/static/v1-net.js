@@ -32,6 +32,7 @@
     PROBE_RATE_LIMITED: '节点仍在冷却或检测队列已满',
   };
   const labels = {
+    residential: '家庭住宅', hosting: '机房托管',
     local_direct: '本地直连', remote_proxy: '远程代理', wireguard_peer: 'WireGuard', remote_gateway: '远程网关',
     unknown: '未知', verified: '已验证', rejected: '已拒绝', reserved: '已预留', active: '使用中', grace: '宽限',
     released: '已释放', quarantined: '隔离', revoked: '已撤销', client_direct: '客户端直连', router_gateway: '路由器网关',
@@ -168,8 +169,12 @@
   }
 
   async function renderIp(root) {
-    const data = await netCall('/api/v1/net/admin/ip-pools');
-    const devices = await netCall('/api/v1/net/admin/devices');
+    const [data, devices, exits, peers] = await Promise.all([
+      netCall('/api/v1/net/admin/ip-pools'),
+      netCall('/api/v1/net/admin/devices'),
+      netCall('/api/v1/net/admin/egress-nodes'),
+      netCall('/api/v1/net/admin/wireguard/peers'),
+    ]);
     const networkName = id => ((data.networks || []).find(item => item.id === id) || {}).name;
     const deviceName = id => ((devices.devices || []).find(item => item.id === id) || {}).name;
     const form = element('form', null, 'v1-net-form');
@@ -254,7 +259,91 @@
     poolCard.append(form, pools);
     const leaseCard = card('租约', '释放前需要再次确认。固定地址不会因为租期到期被自动回收。');
     leaseCard.append(staticForm, leases);
-    root.replaceChildren(poolCard, leaseCard);
+    root.replaceChildren(poolCard, virtualNodeCard(data, devices, exits, peers), leaseCard);
+  }
+
+  function virtualNodeCard(data, deviceData, exits, peerData) {
+    const section = card('发布虚拟 IP 节点', '为已注册 WireGuard 的 IPv4 租约绑定指定国家或地区的公网出口。');
+    const form = element('form', null, 'v1-net-form');
+    const knownDevices = new Map(deviceData.devices.map(device => [device.id, device]));
+    const peers = new Set(peerData.peers.filter(peer => peer.observed).map(peer => peer.lease_id));
+    const leases = new Map(data.leases.filter(lease => lease.state === 'active' && !lease.address.includes(':') &&
+      peers.has(lease.id) && knownDevices.get(lease.device_id)?.status === 'active').map(lease => [lease.id, lease]));
+    const countryNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['zh-CN'], {type: 'region'}) : null;
+    const regions = [...new Set(exits.pools.map(pool => pool.country_code))].sort();
+    const nodes = new Map(exits.nodes.filter(node => node.kind === 'wireguard_peer' && node.status === 'verified' &&
+      node.measured.ip_family === 'ipv4' && node.measured.tcp_ok).map(node => [node.id, node]));
+    const ipTypes = {'': '不限', residential: label('residential'), hosting: label('hosting')};
+
+    form.append(
+      namedSelect('虚拟 IP', 'lease_id', [...leases.values()].map(lease =>
+        [lease.id, `${lease.address} · ${knownDevices.get(lease.device_id).name}`]), '还没有已注册 WireGuard 的 IPv4 租约'),
+      namedSelect('国家或地区', 'country_code', regions.map(code => [code, `${countryNames?.of(code) || code} · ${code}`]), '还没有地区出口池'),
+      namedSelect('公网 IP 类型', 'ip_type', Object.entries(ipTypes), ''),
+      namedSelect('出口池', 'egress_pool_id', [], '所选地区暂无匹配出口'),
+    );
+    const pool = form.elements.egress_pool_id;
+    const status = statusLine();
+    status.setAttribute('aria-live', 'polite');
+    const publish = element('button', '发布节点', 'primary');
+    let publishing = false;
+    publish.type = 'submit';
+    const actions = element('div', null, 'v1-actions v1-net-wide');
+    actions.append(publish);
+    form.append(actions, status);
+
+    function updatePools() {
+      const previous = pool.value;
+      const country = form.elements.country_code.value;
+      const type = form.elements.ip_type.value;
+      pool.replaceChildren();
+      exits.pools.filter(item => item.country_code === country && item.node_ids.some(id => {
+        const node = nodes.get(id);
+        return node?.country_code === country && (!type || node.measured.ip_type === type);
+      })).forEach(item => {
+        const option = element('option', item.name);
+        option.value = item.id;
+        pool.append(option);
+      });
+      const available = pool.options.length > 0;
+      if ([...pool.options].some(option => option.value === previous)) pool.value = previous;
+      placeholder(pool, '所选地区暂无匹配出口');
+      pool.disabled = !available;
+      publish.disabled = publishing || !exits.wireguard_routing || !leases.size || !available;
+      status.classList.remove('is-error');
+      status.textContent = !exits.wireguard_routing ? '请先启用隔离的 WireGuard IPv4 网关。'
+        : !leases.size ? '请先绑定 IPv4 租约并注册 WireGuard Peer。'
+        : !available ? '当前地区或类型没有已核验的 IPv4 出口。' : '';
+    }
+
+    form.elements.country_code.addEventListener('change', updatePools);
+    form.elements.ip_type.addEventListener('change', updatePools);
+    updatePools();
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = Object.fromEntries(new FormData(form));
+      const lease = leases.get(input.lease_id);
+      if (publishing || !lease || !input.egress_pool_id) return;
+      const device = knownDevices.get(lease.device_id);
+      publishing = true;
+      publish.disabled = true;
+      status.classList.remove('is-error');
+      status.textContent = '正在发布节点…';
+      try {
+        const policy = await netCall('/api/v1/net/admin/virtual-nodes', {
+          ...input, ip_type: input.ip_type || null, device_id: device.id, expected_revision: device.revision,
+        });
+        device.revision = policy.revision;
+        status.textContent = `${lease.address} 已发布。设备可刷新 WireGuard 配置以使用所选出口。`;
+      } catch (error) {
+        showError(status, error);
+      } finally {
+        publishing = false;
+        publish.disabled = pool.disabled;
+      }
+    });
+    section.append(form);
+    return section;
   }
 
   async function renderEgress(root) {
@@ -301,7 +390,7 @@
       return upstream && upstream.protocol ? upstream.protocol : '—';
     };
     const nodes = table(
-      ['国家', '协议', '类型', '状态', '实测出口 IP', 'TCP', 'UDP', '最后检测', '证据', '原因', ''],
+      ['国家', '协议', '类型', '状态', '实测出口 IP', '公网 IP 类型', 'TCP', 'UDP', '最后检测', '证据', '原因', ''],
       (data.nodes || []).map(node => {
         const probe = element('button', '探测', 'secondary');
         probe.type = 'button';
@@ -318,6 +407,7 @@
         return [
           node.country_code, protocolOf(node), label(node.kind), label(node.status),
           measured.evidence === '实测' ? measured.observed_ip : null,
+          label(measured.ip_type || 'unknown'),
           measured.tcp_ok ? '是' : '否', measured.udp_ok ? '是' : '否', measured.ts,
           measured.evidence, measured.reason, probe,
         ];

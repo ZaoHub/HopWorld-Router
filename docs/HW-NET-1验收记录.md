@@ -66,8 +66,8 @@ Python 全量 370 项通过，另跑 HW-NET-1 与质量控制面的定向测试�
 在专用 `hwr-wireguard` 网络命名空间内，`HOPWORLD_WG_RUNTIME=isolated` 和 `HOPWORLD_WG_L3=1` 显式启用 IPv4 转发。进程需要网管权限、现有 WireGuard 和 age 依赖。专用命名空间由部署方提供 IPv4 转发、可达的 WireGuard UDP 底层网络和默认路由。IPv4 反向路径检查可使用宽松模式，避免把来自已指定隧道的回包按底层默认接口丢弃。部署应先提供可独立维护的管理与 SSH 通道。
 
 1. 使用现有 WireGuard 管理接口创建入站、绑定设备租约并启动。导入并启动授权的 WireGuard 上游。上游需声明 `0.0.0.0/0`，每个上游的 IPv4 隧道地址应唯一，并配置隧道内可达的 IPv4 DNS。
-2. 配置 `HOPWORLD_QUALITY_HTTPS_URL` 和 `HOPWORLD_QUALITY_HTTPS_IP` 指向受信 HTTPS 回显。回显返回 `ip`、`country_code` 和 `geo_source`。可用 `HOPWORLD_QUALITY_UDP_IP`、`HOPWORLD_QUALITY_UDP_PORT` 配置独立回显来验证 UDP。
-3. 在出口池登记并验证上游，对已绑定的设备选择网关策略。`GET /api/v1/net/devices/me/wireguard/config` 返回 `scope=policy_gateway`、默认路由和隧道 DNS，`forwarding` 标示配置状态。策略响应的 `X-HopWorld-Dataplane` 同步该状态。
+2. 配置 `HOPWORLD_QUALITY_HTTPS_URL` 和 `HOPWORLD_QUALITY_HTTPS_IP` 指向受信 HTTPS 回显。回显返回 `ip`、`country_code` 和 `geo_source`。 如回显服务有可靠的网络类型数据，可附带 `ip_type`，取值为 `residential` 或 `hosting`。未返回该字段的出口只参与不限类型的选择。可用 `HOPWORLD_QUALITY_UDP_IP`、`HOPWORLD_QUALITY_UDP_PORT` 配置独立回显来验证 UDP。
+3. 在出口池登记并验证上游。在「虚拟 IP 管理 → 发布虚拟 IP 节点」选择已有 WireGuard Peer 的活动 IPv4 租约、地区和所需的公网 IP 类型，然后发布。出口失效或核验过期时阻断。`GET /api/v1/net/devices/me/wireguard/config` 返回 `scope=policy_gateway`、默认路由和隧道 DNS，`forwarding` 标示配置状态。策略响应的 `X-HopWorld-Dataplane` 同步该状态。
 4. IPv4 正向和反向流量按租约、出口接口和连接标记过滤。TCP/UDP 53 只允许经虚拟网关发往选中上游的 DNS。未经 UDP 回显验证时仅允许 TCP DNS。其他加密应用流量仍受隧道路径约束，公网 IPv6 在服务端阻断。连接换线使用新的连接标记，旧连接可能中断。
 5. 停止、撤销或证据过期会收紧 nftables 条件。策略失败保留原路径。启用健康监测和自动切换授权，并选用同地区容灾后，探测失败才会触发同国候选复查。手动切换与自动故障切换均写入调度审计。回撤可先将设备切回直连策略或撤销网关绑定，再停止独立实例及清理专用网络命名空间。
 

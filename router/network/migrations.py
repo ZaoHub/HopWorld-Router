@@ -150,6 +150,9 @@ def migrate(store):
         columns = {row['name'] for row in db.execute('PRAGMA table_info(net_devices)')}
         if 'dns_report' not in columns:
             db.execute("ALTER TABLE net_devices ADD COLUMN dns_report TEXT NOT NULL DEFAULT '未知'")
+        columns = {row['name'] for row in db.execute('PRAGMA table_info(net_egress_probes)')}
+        if 'ip_type' not in columns:
+            db.execute('ALTER TABLE net_egress_probes ADD COLUMN ip_type TEXT')
         db.execute("INSERT OR IGNORE INTO schema_migrations(feature, revision) VALUES ('hw-net-1', 1)")
 
 

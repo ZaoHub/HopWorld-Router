@@ -62,6 +62,15 @@ def prepare(runtime, spec):
     if any(row.get('dst') != 'default'
            or (row.get('type') != 'unreachable' and row.get('dev') != name) for row in routes):
         raise NetError('WG_ROUTE_CONFLICT', 'WireGuard policy table is already in use', 409)
+    # The main table can reach the return source through the underlay.
+    # Loose reverse-path filtering lets replies arrive on this policy-routed interface.
+    conf = Path('/proc/sys/net/ipv4/conf')
+    interface_filter = conf / name / 'rp_filter'
+    try:
+        if max(int((conf / 'all' / 'rp_filter').read_text()), int(interface_filter.read_text())) == 1:
+            interface_filter.write_text('2\n')
+    except (OSError, ValueError):
+        raise NetError('CONFIG_APPLY_FAILED', 'Cannot configure reverse-path filtering on the WireGuard exit', 409) from None
     runtime.call('ip', '-4', 'route', 'replace', 'unreachable', 'default', 'metric', '32767', 'table', table)
     runtime.call('ip', '-4', 'route', 'replace', 'default', 'dev', name, 'src', source,
                  'metric', '10', 'table', table)

@@ -233,6 +233,8 @@ class WireGuard:
                 _, rules = _active(db, lease['device_id'])
                 if rules['route_mode'] != 'router_gateway' or rules.get('require_ipv6'):
                     continue
+                if rules.get('virtual_lease_id') not in (None, lease['lease_id']):
+                    continue
                 node = _selected_node(db, rules, now, nodes)
                 if node['kind'] != 'wireguard_peer' or node['ip_family'] != 'ipv4':
                     continue
@@ -553,7 +555,9 @@ class WireGuard:
                     matching = [peer for peer in peers if peer['public_key'] == public_key]
                     from router.network.policy_engine import _active
                     _, policy = _active(db, device['id'])
-                    gateway = routing.enabled(self.runtime) and policy['route_mode'] == 'router_gateway'
+                    selected_lease = policy.get('virtual_lease_id')
+                    gateway = (routing.enabled(self.runtime) and policy['route_mode'] == 'router_gateway'
+                               and (not selected_lease or any(peer['lease_id'] == selected_lease for peer in matching)))
                     routed = any(route[0] in {peer['address'] for peer in matching}
                                  for route in spec.get('routes', ()))
                     allowed = [str(ipaddress.ip_network(f"{peer['gateway']}/{ipaddress.ip_address(peer['gateway']).max_prefixlen}"))

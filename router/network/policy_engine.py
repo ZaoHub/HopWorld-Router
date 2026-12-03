@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 
+from router.network.egress_probe import IP_TYPES
 from router.network.egress_registry import _load_nodes, choose_nodes
 from router.network.errors import NetError, iso, parse_iso
 from router.network.identity import missing_features, required_features
@@ -60,7 +61,7 @@ def _policy_transaction(network, device_id):
         raise
 
 
-def select(network, device, body, actor):
+def select(network, device, body, actor, *, virtual_lease=None):
     if not isinstance(body, dict):
         raise NetError('BAD_REQUEST', 'Selection is invalid', 400, False)
     if body.get('allow_direct_fallback') is True:
@@ -79,7 +80,13 @@ def select(network, device, body, actor):
             if revision != row['revision']:
                 raise NetError('POLICY_STALE', 'Policy revision is stale', 409, False)
         l3 = routing.enabled(network.wireguard.runtime)
-        updated = _apply_rules(db, full, rules, body, now, l3=l3)
+        if virtual_lease is not None:
+            if not l3:
+                raise NetError('CONFIG_APPLY_FAILED', 'The isolated IPv4 WireGuard gateway is inactive', 409)
+            lease = next((item for item in _leases(db, full['id']) if item['id'] == virtual_lease), None)
+            if not lease or lease['state'] != 'active' or ':' in lease['address']:
+                raise NetError('WG_PEER_CONFLICT', 'An active IPv4 lease owned by the device is required', 409)
+        updated = _apply_rules(db, full, rules, body, now, l3=l3, virtual_lease=virtual_lease)
         if updated is rules:
             document = _document(db, full, now)
         else:
@@ -136,7 +143,7 @@ def switch_gateway(network, device_id, expected_revision, node_id=None, *, autom
                 raise NetError('EGRESS_UNAVAILABLE', 'Current WireGuard exit is still verified', 409, False)
         if target_id is None:
             target_id = choose_nodes(nodes, {**pool, 'failure_mode': 'same_region'}, rules['country_code'],
-                                     None, None, now, rules.get('require_udp', False), False)['id']
+                                     None, None, now, rules.get('require_udp', False), False, ip_type=rules.get('ip_type'))['id']
         selected = next((node for node in nodes if node['id'] == target_id), None)
         if (target_id == rules['node_id'] or selected is None
                 or selected['country_code'] != rules['country_code']):
@@ -212,7 +219,7 @@ def monitor(network):
     return admin_view(network)
 
 
-def _apply_rules(db, device, rules, body, now, *, l3=False):
+def _apply_rules(db, device, rules, body, now, *, l3=False, virtual_lease=None):
     route_mode = body.get('route_mode', rules['route_mode'])
     if not isinstance(route_mode, str) or route_mode not in MODES:
         raise NetError('BAD_REQUEST', 'route_mode is invalid', 400, False)
@@ -227,6 +234,8 @@ def _apply_rules(db, device, rules, body, now, *, l3=False):
     updated = dict(rules)
     updated['route_mode'] = route_mode
     updated['fallback'] = fallback
+    if virtual_lease is not None:
+        updated['virtual_lease_id'] = virtual_lease
     if route_mode == 'client_direct':
         updated['node_id'] = None
         updated['country_code'] = country if isinstance(country, str) else None
@@ -239,7 +248,12 @@ def _apply_rules(db, device, rules, body, now, *, l3=False):
         raise NetError('CONFIG_APPLY_FAILED', 'Cross-region failover is not authorized', 409, False)
     if missing_features(device, route_mode):
         raise NetError('CAPABILITY_UNSUPPORTED', 'Client is missing required features', 409, False)
+    ip_type = body.get('ip_type', rules.get('ip_type'))
+    if ip_type is not None and ip_type not in IP_TYPES:
+        raise NetError('BAD_REQUEST', 'Unknown exit IP type', 400)
+    updated['ip_type'] = ip_type
     same_selection = (rules['route_mode'] == 'router_gateway' and country == rules['country_code']
+                      and rules.get('ip_type') == ip_type
                       and pool_id == rules['egress_pool_id'])
     current_id = rules.get('node_id') if same_selection else None
     last = parse_iso(rules['last_switch_at']) if same_selection and rules.get('last_switch_at') else None
@@ -252,7 +266,7 @@ def _apply_rules(db, device, rules, body, now, *, l3=False):
         nodes = [node for node in nodes if node['kind'] == 'wireguard_peer']
     chosen = choose_nodes(
         nodes, {**pool, 'failure_mode': fallback}, country, current_id, last, now,
-        updated['require_udp'], updated['require_ipv6'],
+        updated['require_udp'], updated['require_ipv6'], ip_type=ip_type,
     )
     updated['country_code'] = country
     updated['egress_pool_id'] = pool['id']
@@ -267,6 +281,7 @@ def _apply_rules(db, device, rules, body, now, *, l3=False):
 
 def _unchanged(rules, updated):
     keys = ('route_mode', 'country_code', 'egress_pool_id', 'node_id', 'fallback', 'last_switch_at', 'allow_other_region')
+    keys += ('virtual_lease_id', 'ip_type')
     capability_flags = ('require_udp', 'require_ipv6')
     if (all(updated.get(key) == rules.get(key) for key in keys)
             and all(updated.get(flag, False) == rules.get(flag, False) for flag in capability_flags)):
@@ -280,7 +295,7 @@ def _selected_node(db, rules, now, nodes=None):
         raise NetError('EGRESS_UNAVAILABLE', 'Selected pool no longer authorizes the policy fallback mode', 409, True)
     return choose_nodes(
         _load_nodes(db, now) if nodes is None else nodes, {**pool, 'failure_mode': rules['fallback']}, rules.get('country_code'),
-        rules.get('node_id'), None, now, rules.get('require_udp', False), rules.get('require_ipv6', False), pinned=True,
+        rules.get('node_id'), None, now, rules.get('require_udp', False), rules.get('require_ipv6', False), pinned=True, ip_type=rules.get('ip_type'),
     )
 
 
@@ -292,7 +307,11 @@ def _document(db, device, now):
 def _assemble(db, device, rules, revision, now):
     route_mode = rules['route_mode']
     leases = _leases(db, device['id'])
-    v4 = next((item for item in leases if ':' not in item['address']), None)
+    selected_lease = rules.get('virtual_lease_id')
+    v4 = next((item for item in leases if ':' not in item['address']
+               and (not selected_lease or item['id'] == selected_lease and item['state'] == 'active')), None)
+    if route_mode == 'router_gateway' and selected_lease and not v4:
+        raise NetError('WG_PEER_CONFLICT', 'The published virtual address is no longer active', 409)
     v6 = next((item for item in leases if ':' in item['address']
                and (v4 is None or item['network_id'] == v4['network_id'])), None)
     if route_mode == 'router_gateway':
@@ -340,6 +359,7 @@ def _assemble(db, device, rules, revision, now):
             'country_code': rules.get('country_code'),
             'egress_pool_id': rules.get('egress_pool_id'),
             'node_id': rules.get('node_id'),
+            **({'ip_type': rules['ip_type']} if rules.get('ip_type') else {}),
         },
         'fallback': rules['fallback'],
         'dns': dns,

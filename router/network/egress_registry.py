@@ -136,10 +136,10 @@ def probe(network, actor, node_id, device_id=None):
             if device_id is None:
                 db.execute(
                     'INSERT INTO net_egress_probes(id, node_id, ts, observed_ip, ip_family, geo_source, country_code, '
-                    'tcp_ok, udp_ok, rtt_ms, loss, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                    'tcp_ok, udp_ok, rtt_ms, loss, reason, ip_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                     (str(uuid.uuid4()), node_id, observed_at, measured['observed_ip'], measured['ip_family'],
                      measured['geo_source'], measured['country_code'], int(measured['tcp_ok']), int(measured['udp_ok']),
-                     measured['rtt_ms'], measured['loss'], measured['reason']),
+                     measured['rtt_ms'], measured['loss'], measured['reason'], measured['ip_type']),
                 )
                 db.execute('UPDATE net_egress_nodes SET status=? WHERE id=?', (measured['status'], node_id))
                 if node['kind'] == 'wireguard_peer':
@@ -159,7 +159,7 @@ def choose(network, pool, country, current_id, last_switch, require_udp, require
     return choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp, require_ipv6)
 
 
-def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp, require_ipv6, *, pinned=False):
+def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp, require_ipv6, *, pinned=False, ip_type=None):
     raw_ids = pool['node_ids']
     if isinstance(raw_ids, str):
         raw_ids = json.loads(raw_ids)
@@ -174,7 +174,7 @@ def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp
         members = [node for node in members if node['kind'] != 'local_direct']
     if current_id:
         members = [node for node in members if node['kind'] != 'local_direct' or node['id'] == current_id]
-    verified = [node for node in members if node['status'] == 'verified']
+    verified = [node for node in members if node['status'] == 'verified' and (not ip_type or node.get('ip_type') == ip_type)]
     if require_udp:
         verified = [node for node in verified if node['udp_ok']]
     if require_ipv6:
@@ -258,6 +258,7 @@ def _load_nodes(db, now):
             node.update({
                 'observed_ip': probe['observed_ip'],
                 'ip_family': probe['ip_family'],
+                'ip_type': probe['ip_type'],
                 'geo_source': probe['geo_source'],
                 'tcp_ok': bool(probe['tcp_ok']),
                 'udp_ok': bool(probe['udp_ok']),
@@ -289,6 +290,7 @@ def _public_node(node):
         'measured': {
             'observed_ip': node['observed_ip'],
             'ip_family': node['ip_family'],
+            'ip_type': node.get('ip_type') if evidence == '实测' else None,
             'tcp_ok': node['tcp_ok'],
             'udp_ok': node['udp_ok'],
             'geo_source': node['geo_source'],

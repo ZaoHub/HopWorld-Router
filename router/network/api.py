@@ -165,6 +165,16 @@ def _admin_route(network, handler, method, parts, body):
         _send(handler, document, headers=_policy_headers(document, network))
     elif method == 'POST' and len(parts) == 3 and parts[0] == 'leases' and parts[2] == 'release':
         _send(handler, ipam.release(network, 'admin', parts[1], body.get('confirm')))
+    elif method == 'POST' and parts == ['virtual-nodes']:
+        fields = {'lease_id', 'device_id', 'country_code', 'egress_pool_id'}
+        if (any(not isinstance(body.get(field), str) or not body[field] for field in fields)
+                or type(body.get('expected_revision')) is not int
+                or set(body) - fields - {'ip_type', 'expected_revision'}):
+            raise NetError('BAD_REQUEST', 'Lease, region, pool and current revision are required', 400)
+        device = _device_row(network, body.get('device_id'))
+        document = select(network, device, {**body, 'route_mode': 'router_gateway', 'fallback': 'block',
+                          'require_ipv6': False}, 'admin', virtual_lease=body['lease_id'])
+        _send(handler, document, headers={'Cache-Control': 'no-store'})
     elif method == 'POST' and parts == ['static-leases']:
         _send(handler, ipam.bind_static(network, 'admin', body.get('device_id'), body.get('address')))
     else:

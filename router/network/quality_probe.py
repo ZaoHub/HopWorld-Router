@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from router.core_install import core_client_binary
 from router.network import quality_udp
-from router.network.egress_probe import assert_public, local_addresses, resolve_public
+from router.network.egress_probe import IP_TYPES, assert_public, local_addresses, resolve_public
 from router.network.errors import NetError
 from router.probe import HYSTERIA_SCHEMES, UnsupportedNode, outbound, probe, singbox_outbound
 
@@ -127,13 +127,18 @@ def parse_echo(body, ip):
         geo = {}
         if text.startswith('{'):
             value = json.loads(text)
-            country, source = value.get('country_code'), value.get('geo_source')
-            if (set(value) != {'ip', 'country_code', 'geo_source'} or not isinstance(value['ip'], str)
+            required = {'ip', 'country_code', 'geo_source'}
+            if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'ip_type'}:
+                return {'error_code': 'invalid_echo'}
+            country, source, ip_type = value['country_code'], value['geo_source'], value.get('ip_type')
+            if (ip_type is not None and ip_type not in IP_TYPES or not isinstance(value['ip'], str)
                     or not isinstance(country, str) or not re.fullmatch(r'[A-Z]{2}', country)
                     or not isinstance(source, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,47}', source)):
                 return {'error_code': 'invalid_echo'}
             text = value['ip']
             geo = {'verified_country_code': country, 'geo_source': source}
+            if ip_type is not None:
+                geo['ip_type'] = ip_type
         observed = ipaddress.ip_address(text)
         public_ip(observed)
         if observed.version != ipaddress.ip_address(ip).version or observed in local_addresses():
