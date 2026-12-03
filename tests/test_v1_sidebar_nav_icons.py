@@ -11,6 +11,7 @@ LINKS = [
     ('overview', '首页', 'house', 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'),
     ('cores', '内核管理', 'server', '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>'),
     ('nodes', '节点管理', 'network', '<rect x="16" y="16" width="6" height="6" rx="1"/>'),
+    ('local-node', '本地网络转节点', 'monitor', '<rect x="2" y="3" width="20" height="14" rx="2"/>'),
     ('subscriptions', '订阅管理', 'rss', '<path d="M4 11a9 9 0 0 1 9 9"/>'),
     ('certificates', '域名与证书', 'shield', 'M20 13c0 5-3.5 7.5-7.66 8.95'),
     ('public', '公网接入', 'globe', '<circle cx="12" cy="12" r="10"/>'),
@@ -28,7 +29,7 @@ OLD_CHARS = '⌂▤☷↗◇⌁▥⚙ⓘ'
 
 
 class SidebarNavIconTests(unittest.TestCase):
-    def test_nine_lucide_icons_share_size_and_stroke(self):
+    def test_sidebar_icons_share_size_and_stroke(self):
         nav = re.search(r'<nav id="v1-navigation".*?</nav>', HTML, re.S).group(0)
         anchors = re.findall(r'<a href="#[^"]+" data-v1-link="[^"]+"[^>]*>.*?</a>', nav, re.S)
         self.assertEqual(len(anchors), len(LINKS))
