@@ -76,6 +76,21 @@ def _renew_days():
     return max(1, min(days, 30))
 
 
+def acme_check_interval():
+    try:
+        return max(3600, int(os.environ.get('HOPWORLD_ACME_CHECK_SECONDS', '21600')))
+    except ValueError:
+        return 21600
+
+
+def certificate_expiry_alert(seconds):
+    if seconds is None:
+        return ''
+    if seconds <= 0:
+        return 'expired'
+    return 'critical' if seconds <= 48 * 3600 else ''
+
+
 def validate_acme_email(email):
     if not isinstance(email, str) or not email.strip():
         raise ValueError('ACME 邮箱无效')
@@ -134,6 +149,17 @@ def _management_https_certificate_paths(data_dir, host):
     return cert_out, key_out
 
 
+def website_certificate_deployment(data_dir, host):
+    if not host:
+        return ''
+    try:
+        with (cert_paths(data_dir, host)[0].parent / 'deployment-status').open() as status:
+            value = status.read(32).strip()
+    except OSError:
+        return ''
+    return value if value in ('reload_ok', 'rolled_back', 'rollback_reload_failed') else ''
+
+
 def management_https_certificate_status(data_dir):
     host = management_https_host()
     if not host:
@@ -143,7 +169,9 @@ def management_https_certificate_status(data_dir):
     except (OSError, ValueError):
         return {'host': host, 'days_left': None, 'error': '公网管理 HTTPS 证书尚未同步到 Router'}
     days = days_until_expiry(cert)
-    return {'host': host, 'days_left': days, 'error': '无法读取证书有效期' if days is None else ''}
+    return {'host': host, 'days_left': days, 'error': '无法读取证书有效期' if days is None else '',
+            'expiry_alert': certificate_expiry_alert(days * 86400 if days is not None else None),
+            'website_deployment': website_certificate_deployment(data_dir, host)}
 
 
 def ensure_management_https_certificate(data_dir, host=None, *, validate=True):

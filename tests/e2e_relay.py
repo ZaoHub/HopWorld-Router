@@ -79,6 +79,7 @@ def main():
         store.save_acme_settings({**store.acme_settings(), 'domain': DOMAIN, 'cert_path': str(cert), 'key_path': str(key)})
         taken = {target_port, handshake_port}
         control = free_port(taken)
+        metrics_port = free_port(taken)
         ports = {'xray-core': free_port(taken), 'hysteria2': free_port(taken)}
         public_ports = {core: free_port(taken) for core in ports}
         client_ports = {}
@@ -92,10 +93,14 @@ def main():
         config = root / 'frps.json'
         config.write_text(json.dumps({
             'bindAddr': HOST, 'bindPort': control, 'proxyBindAddr': vps,
+            'metricsServer': {'addr': HOST, 'port': metrics_port, 'user': 'monitor', 'password': token},
             'auth': {'method': 'token', 'token': token, 'additionalScopes': ['HeartBeats', 'NewWorkConns']},
             'transport': {'tls': {'force': True, 'certFile': str(cert), 'keyFile': str(key)}},
             'allowPorts': [{'single': port} for port in (*ports.values(), *public_ports.values())],
         }))
+        stack.enter_context(patch.dict(os.environ, {'HOPWORLD_FRPS_METRICS_PORT': str(metrics_port),
+                                                  'HOPWORLD_FRPS_METRICS_USER': 'monitor',
+                                                  'HOPWORLD_FRPS_METRICS_PASSWORD': token}))
         log = stack.enter_context((root / 'frps.log').open('wb'))
 
         def start_vps():
@@ -147,6 +152,10 @@ def main():
         assert token not in json.dumps(store.relay_status())
         assert store.relay.config_path.stat().st_mode & 0o777 == 0o600
         assert {urlsplit(uri).port for uri in decode_subscription(store.subscription().encode())} == set(public_ports.values())
+        def readings():
+            samples = store.relay_traffic_status()
+            return samples if len(samples) == 2 and all(row[-1] and min(row[-1][1:]) > 0 for row in samples) else None
+
         for core in ports:
             node = next(node for node in store.nodes() if node.get('core_id') == core)
             uri = store.node_link(node['id'])
@@ -163,6 +172,18 @@ def main():
             round_trip(client_port)
         print('Reality and Hysteria 2 authenticated via frp and carried TCP and UDP payloads', flush=True)
 
+        wait_for(readings, 'frps did not report both traffic directions')
+        before = readings()
+        store.relay_traffic.sample(before, now=1000)
+        for port in client_ports.values():
+            round_trip(port)
+        wait_for(lambda: readings() and all(new[-1][1] > old[-1][1] and new[-1][2] > old[-1][2]
+                                           for old, new in zip(before, readings())),
+                 'frps traffic counters did not advance')
+        store.relay_traffic.sample(readings(), now=1002)
+        original = store.relay_traffic.snapshot(now=1002)
+        assert min(original['up_bps'], original['down_bps']) > 0
+
         stop(vps_process)
         wait_for(lambda: ready(0) and not tcp_open(vps, public_ports['xray-core']), 'VPS mappings remained open')
         assert all(store.independent[core].running() for core in ports)
@@ -170,7 +191,15 @@ def main():
         wait_for(lambda: ready(2), 'frpc did not reconnect after VPS restart')
         for port in client_ports.values():
             round_trip(port)
+        wait_for(readings, 'frps metrics did not resume')
+        after = readings()
+        assert all(old[-1][0] != new[-1][0] for old, new in zip(before, after))
+        store.relay_traffic.sample(after, now=1004)
+        saved = Store(root / 'router.db').relay_traffic.snapshot(now=1004)
+        assert saved['cumulative']['up_bytes'] > original['cumulative']['up_bytes']
+        assert saved['cumulative']['down_bytes'] > original['cumulative']['down_bytes']
         print('VPS loss closed the remote listener and restart restored both mappings', flush=True)
+        print('FRP TCP/UDP byte counters preserved both directions across frps and Router restarts', flush=True)
 
         store.relay.stop()
         resumed = Store(root / 'router.db')

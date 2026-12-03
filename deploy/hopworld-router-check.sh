@@ -6,8 +6,8 @@ unit=hopworld-router.service
 env_file=/etc/hopworld-router.env
 mode=${1:-}
 case "$mode" in
-    ''|--instructions) ;;
-    *) printf '用法：%s [--instructions]\n' "$0" >&2; exit 2 ;;
+    ''|--instructions|status|doctor) ;;
+    *) printf '用法：%s status|doctor|--instructions\n' "$0" >&2; exit 2 ;;
 esac
 
 pid=$(systemctl show -p MainPID "$unit" 2>/dev/null || true)
@@ -36,10 +36,10 @@ setting() {
     fi
 }
 
-port=$(setting HOPWORLD_PORT)
+port=${HOPWORLD_PORT:-$(setting HOPWORLD_PORT)}
 if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then port=8080; fi
 port=$((10#$port))
-host=$(setting HOPWORLD_HOST)
+host=${HOPWORLD_HOST:-$(setting HOPWORLD_HOST)}
 if ! [[ "$host" =~ ^[a-zA-Z0-9._:-]*$ ]]; then host=; fi
 case "$host" in
     ''|0.0.0.0) host=127.0.0.1 ;;
@@ -51,6 +51,27 @@ esac
 url="http://$host:$port"
 https_host=$(setting HOPWORLD_MANAGEMENT_HTTPS_HOST)
 
+if [[ "$mode" == status || "$mode" == doctor ]]; then
+    state=$(systemctl is-active "$unit" 2>/dev/null || true)
+    printf 'systemd 服务：%s\n' "${state:-未知}"
+    result=0
+    check_health() {
+        if curl --noproxy '*' -fsS --max-time 5 "$url/health/$1" >/dev/null; then
+            printf '%s：通过\n' "$2"
+        else
+            printf '%s：失败\n' "$2"
+            result=1
+        fi
+    }
+    if [[ "$mode" == doctor ]]; then
+        check_health live HTTP
+    fi
+    check_health ready 就绪
+    if (( result != 0 )) && [[ "$mode" == doctor ]]; then
+        printf '本机管理地址：%s/\n查看日志：journalctl -u %s -n 80 --no-pager\n' "$url" "$unit"
+    fi
+    exit "$result"
+fi
 # SSH_CONNECTION reports the server-side address and may contain a private address behind NAT.
 read -r _ _ ssh_host ssh_port _ <<< "${SSH_CONNECTION:-}"
 if [[ -n "${HOPWORLD_SSH_HOST:-}" ]]; then

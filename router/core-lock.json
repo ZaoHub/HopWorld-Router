@@ -1,0 +1,234 @@
+{
+  "xray-core": {
+    "version": "v26.11.9",
+    "source": "https://github.com/XTLS/Xray-core/releases/tag/v26.11.9",
+    "assets": {
+      "Xray-linux-64.zip": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82",
+        "source": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
+        "tested_on": "2026-12-02"
+      },
+      "Xray-linux-arm64-v8a.zip": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be",
+        "source": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip",
+        "tested_on": null
+      },
+      "Xray-macos-64.zip": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "488963e676e06f5e48547f9dd38116aaca8de4234959b4272ae8f284e658dfd0",
+        "source": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-64.zip",
+        "tested_on": null
+      },
+      "Xray-macos-arm64-v8a.zip": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26",
+        "source": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-arm64-v8a.zip",
+        "tested_on": "2026-12-03"
+      }
+    }
+  },
+  "sing-box": {
+    "version": "v1.14.6",
+    "source": "https://github.com/SagerNet/sing-box/releases/tag/v1.14.6",
+    "assets": {
+      "sing-box-1.14.6-linux-amd64.tar.gz": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "273e16c1c7881bee94d71e2e38f5bbb5e14971995fd8dd4e145394bf6d23311b",
+        "source": "https://github.com/SagerNet/sing-box/releases/download/v1.14.6/sing-box-1.14.6-linux-amd64.tar.gz",
+        "tested_on": "2026-12-02"
+      },
+      "sing-box-1.14.6-linux-arm64.tar.gz": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "7c38264607307de3d2d715f231833b329d84720da4cfd820400ff7ec7ca0d5ea",
+        "source": "https://github.com/SagerNet/sing-box/releases/download/v1.14.6/sing-box-1.14.6-linux-arm64.tar.gz",
+        "tested_on": null
+      },
+      "sing-box-1.14.6-darwin-amd64.tar.gz": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "7613bc6d825c402a56fcce8ea00ac3abd31aacfaf85980c071a990e26f6d9c79",
+        "source": "https://github.com/SagerNet/sing-box/releases/download/v1.14.6/sing-box-1.14.6-darwin-amd64.tar.gz",
+        "tested_on": null
+      },
+      "sing-box-1.14.6-darwin-arm64.tar.gz": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "86846438c4e4f1ae15dacf3567fe8cedbc33381162d0a474d921755683aa8174",
+        "source": "https://github.com/SagerNet/sing-box/releases/download/v1.14.6/sing-box-1.14.6-darwin-arm64.tar.gz",
+        "tested_on": "2026-12-03"
+      }
+    }
+  },
+  "mihomo": {
+    "version": "v1.19.34",
+    "source": "https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34",
+    "assets": {
+      "mihomo-linux-amd64-v1-v1.19.34.gz": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "0c07340a01408d033dda4088ea2a4c1e4d82aeed7b2f84f7c046e93b6ff3290c",
+        "source": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-v1-v1.19.34.gz",
+        "tested_on": "2026-12-02"
+      },
+      "mihomo-linux-arm64-v1.19.34.gz": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
+        "source": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-arm64-v1.19.34.gz",
+        "tested_on": null
+      },
+      "mihomo-darwin-amd64-v1.19.34.gz": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "089b033be801ff365b6558851115238b443b237433aa0841bc3fa41ad75a3927",
+        "source": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-darwin-amd64-v1.19.34.gz",
+        "tested_on": null
+      },
+      "mihomo-darwin-arm64-v1.19.34.gz": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c",
+        "source": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-darwin-arm64-v1.19.34.gz",
+        "tested_on": "2026-12-03"
+      }
+    }
+  },
+  "hysteria2": {
+    "version": "app/v2.14.0",
+    "source": "https://github.com/HyNetworks/hysteria/releases/tag/app/v2.14.0",
+    "assets": {
+      "hysteria-linux-amd64": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2",
+        "source": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-linux-amd64",
+        "tested_on": "2026-12-02"
+      },
+      "hysteria-linux-arm64": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab",
+        "source": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-linux-arm64",
+        "tested_on": null
+      },
+      "hysteria-darwin-amd64": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "37a3ef3649b5a8fd24799b285d413b1d38afa71e2c4c1d564efe3c3b65880efe",
+        "source": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-darwin-amd64",
+        "tested_on": null
+      },
+      "hysteria-darwin-arm64": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "c68aa6677f15e572f997b346bcdf193b45a9dc9071b7e9555efffc8694c5ec05",
+        "source": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-darwin-arm64",
+        "tested_on": "2026-12-03"
+      }
+    }
+  },
+  "shadowsocks-rust": {
+    "version": "v1.25.0",
+    "source": "https://github.com/shadowsocks/shadowsocks-rust/releases/tag/v1.25.0",
+    "assets": {
+      "shadowsocks-v1.25.0.x86_64-unknown-linux-musl.tar.xz": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "8439bf43c324b0fc273e663d0b1f8926fd8f666cbd1e0fd59b35096f0e778e92",
+        "source": "https://github.com/shadowsocks/shadowsocks-rust/releases/download/v1.25.0/shadowsocks-v1.25.0.x86_64-unknown-linux-musl.tar.xz",
+        "tested_on": "2026-12-02"
+      },
+      "shadowsocks-v1.25.0.aarch64-unknown-linux-musl.tar.xz": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "2c24915b56a05effdab5898848bacfbcb625bc277b18febafc7a3aa45f87f3b0",
+        "source": "https://github.com/shadowsocks/shadowsocks-rust/releases/download/v1.25.0/shadowsocks-v1.25.0.aarch64-unknown-linux-musl.tar.xz",
+        "tested_on": null
+      },
+      "shadowsocks-v1.25.0.x86_64-apple-darwin.tar.xz": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "f4d7e8d9e3fe905c5c4a28e05593f2bcbd247e1618454c7996b81d951556282a",
+        "source": "https://github.com/shadowsocks/shadowsocks-rust/releases/download/v1.25.0/shadowsocks-v1.25.0.x86_64-apple-darwin.tar.xz",
+        "tested_on": null
+      },
+      "shadowsocks-v1.25.0.aarch64-apple-darwin.tar.xz": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "58e0caf0cc9266c4ea226f38aa20fb28c1be12efc87a73cf5903197867555208",
+        "source": "https://github.com/shadowsocks/shadowsocks-rust/releases/download/v1.25.0/shadowsocks-v1.25.0.aarch64-apple-darwin.tar.xz",
+        "tested_on": "2026-12-03"
+      }
+    }
+  },
+  "tuic-server": {
+    "version": "v1.0.0",
+    "source": "https://github.com/Siglud/tuic/releases/tag/v1.0.0",
+    "assets": {
+      "tuic-server-1.0.0-x86_64-unknown-linux-musl": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "869b3934d41961abc5807d8126793a173197242499bb3350d28b715f7cc37362",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-server-1.0.0-x86_64-unknown-linux-musl",
+        "tested_on": "2026-12-02"
+      },
+      "tuic-client-1.0.0-x86_64-unknown-linux-musl": {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "26280caf5f26b5a380f88b5c283a4048ccc9967077ea9cbf1e6678ea7698313b",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-client-1.0.0-x86_64-unknown-linux-musl",
+        "tested_on": null
+      },
+      "tuic-server-1.0.0-aarch64-unknown-linux-musl": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "2ab196f2c1a0de1c626c2610818a6b05e101712d8372f6a92d4656581dfb0f1f",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-server-1.0.0-aarch64-unknown-linux-musl",
+        "tested_on": null
+      },
+      "tuic-client-1.0.0-aarch64-unknown-linux-musl": {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "308b81f999ca2bd8ca4aa7d219e073f851399f7a9de663d4f630fcc57228b895",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-client-1.0.0-aarch64-unknown-linux-musl",
+        "tested_on": null
+      },
+      "tuic-server-1.0.0-x86_64-apple-darwin": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "990ab24b4020a3d6099d01d414e4449e5e451375ca23d84a22de4998ef1c59b8",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-server-1.0.0-x86_64-apple-darwin",
+        "tested_on": null
+      },
+      "tuic-client-1.0.0-x86_64-apple-darwin": {
+        "os": "darwin",
+        "arch": "amd64",
+        "sha256": "311f284548d81dc56114c64d3f36d0411f7523cfcf66e87cedade66f0a2ac880",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-client-1.0.0-x86_64-apple-darwin",
+        "tested_on": null
+      },
+      "tuic-server-1.0.0-aarch64-apple-darwin": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "9533342f89a99c2373ab8c23cd781c4e1bb3b03e2c1d0489c71f3b5af5984f06",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-server-1.0.0-aarch64-apple-darwin",
+        "tested_on": "2026-12-03"
+      },
+      "tuic-client-1.0.0-aarch64-apple-darwin": {
+        "os": "darwin",
+        "arch": "arm64",
+        "sha256": "25cda50a3229631725f9c306829c98e003ddaea73a77db228bd11ff0d092da49",
+        "source": "https://github.com/Siglud/tuic/releases/download/v1.0.0/tuic-client-1.0.0-aarch64-apple-darwin",
+        "tested_on": "2026-12-03"
+      }
+    }
+  }
+}

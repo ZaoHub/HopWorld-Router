@@ -14,8 +14,10 @@
 | `/admin/quality/agents` | GET | 本机 Router 探针 |
 | `/admin/quality/config`、`/admin/acceleration/config` | GET / PUT | 监测及调度设置，写入必须携带当前 `revision` |
 | `/admin/acceleration/probes/run` | POST | 仅接受已登记上游的 `node_id` |
-| `/admin/acceleration/switch` | POST | 网关数据面未安装时返回 `CONFIG_APPLY_FAILED` |
+| `/admin/acceleration/switch` | POST | 接收 `device_id`、`expected_revision`、`node_id` 和 `confirm: true`。复查同国 WireGuard 候选，成功后返回 `applied: true` 和新策略。网关未启用时返回 `CONFIG_APPLY_FAILED` |
 | `/acceleration/paths`、`/acceleration/events`、`/acceleration/status` | GET | 管理员或设备自己的路径、事件和状态。管理员可通过 `device_id` 查询设备作用域 |
 | `/acceleration/recommendation` | GET | 设备建议和排除理由，管理员查询时传 `device_id` |
 
 错误响应沿用 HW-NET-1 的 `error.code`、`message`、`retryable`、`request_id`。停用时返回 `QUALITY_DISABLED`，排队超限返回 `PROBE_RATE_LIMITED`，设置版本冲突返回 `POLICY_STALE`。
+
+设备路径接口返回其授权池内的同国 WireGuard 出口，以及当前是否允许作为手动切换候选的 `switch_eligible`。成功切换写入 `acceleration.switch.applied`，设备只能读取自身事件。

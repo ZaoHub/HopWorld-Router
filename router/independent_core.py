@@ -1,6 +1,7 @@
 """Render and run authenticated publishers without a local proxy-core dependency."""
 
 import base64
+import errno
 import json
 import os
 import secrets
@@ -38,6 +39,22 @@ COMPATIBLE_PUBLISHERS = {
     'tuic': ('sing-box', 'tuic-server'),
     'ss': ('mihomo', 'shadowsocks-rust'),
 }
+
+def publisher_upstream_capabilities(core_id):
+    fixed = PUBLISHERS[core_id][5]
+    return {
+        'socks5': 'supported' if fixed else 'gateway_required',
+        'http': 'tcp_only' if fixed == 'xray' else 'unsupported',
+        'https': 'tcp_only' if fixed == 'xray' else 'unsupported',
+        **dict.fromkeys(('vless', 'vmess', 'trojan', 'ss'), 'supported' if fixed == 'xray' else 'unsupported'),
+        **dict.fromkeys(('hysteria2', 'tuic'), 'unsupported'),
+    }
+
+
+def publisher_upstream_capability(core_id, protocol):
+    canonical = {'socks': 'socks5', 'shadowsocks': 'ss', 'hy2': 'hysteria2'}.get(protocol, protocol)
+    return publisher_upstream_capabilities(core_id).get(canonical, 'unsupported')
+
 
 def publisher_core(profile_id):
     return profile_id.partition('@')[0]
@@ -109,10 +126,9 @@ def _render_publisher(core_id, profile, certificate=None, proxy=None, *, certifi
     host, port, password = profile['public_host'], profile['port'], profile['password']
     bind = publisher_bind(profile)
     fixed = profile['egress'] == 'fixed'
-    fixed_kind = PUBLISHERS[core_id][5]
     if profile['egress'] not in ('direct', 'fixed'):
         raise ValueError('请选择出口方式')
-    if fixed and (not proxy or not fixed_kind or (fixed_kind == 'socks' and proxy['protocol'] != 'socks')):
+    if fixed and (not proxy or publisher_upstream_capability(core_id, proxy['protocol']) not in ('supported', 'tcp_only')):
         raise ValueError('绑定的上游不可用或协议不兼容')
     if PUBLISHERS[core_id][4] and not certificate:
         raise ValueError('缺少与此节点地址匹配的有效 TLS 证书')
@@ -329,6 +345,28 @@ class IndependentCore(CoreProcess):
                         probe.bind((host, endpoint.port))
                     except OSError as error:
                         raise ValueError(f'{transport} 端口 {endpoint.port} 无法监听，请检查端口占用或权限') from error
+
+    def listener_ready(self, bind, tcp_ports, udp_ports):
+        if not self.running() or not (tcp_ports or udp_ports):
+            return False
+        host = {'0.0.0.0': '127.0.0.1', '::': '::1'}.get(bind, bind)
+        try:
+            for port in tcp_ports:
+                with socket.create_connection((host, port), timeout=.15):
+                    pass
+            family = socket.AF_INET6 if ':' in bind else socket.AF_INET
+            for port in udp_ports:
+                with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                    try:
+                        probe.bind((bind, port))
+                    except OSError as exc:
+                        if exc.errno == errno.EADDRINUSE:
+                            continue
+                        return False
+                    return False
+        except OSError:
+            return False
+        return True
 
     def _validate(self, payload):
         arguments = {'xray-core': ('run', '-test'), 'sing-box': ('check',), 'mihomo': (*self.command, '-t')}

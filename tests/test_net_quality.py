@@ -144,7 +144,7 @@ class QualityTests(unittest.TestCase):
         result = self.q.recommendation(device)
         self.assertEqual(result['candidate_egress_id'], expected)
         self.assertEqual(result['reason'], 'confirmed_failure')
-        self.assertEqual(result['execution_reason'], 'dataplane_unavailable')
+        self.assertEqual(result['execution_reason'], 'proxy_advisory_only')
         self.assertFalse(result['applied'])
         self.assertEqual(active.read_bytes(), before)
         self.assertEqual(len(self.q.device_paths(device)['paths']), 2)
@@ -241,7 +241,10 @@ class QualityApiTests(unittest.TestCase):
         self.assertNotIn('password', str(result))
         self.assertEqual(api.request(ACC + '/paths', token='invalid')[0], 401)
         self.assertEqual(api.request(ACC + '/paths')[0], 200)
-        self.assertEqual(api.request('/api/v1/net/admin/acceleration/switch', {})[0], 409)
+        switch = '/api/v1/net/admin/acceleration/switch'
+        self.assertEqual(api.request(switch, {})[0], 400)
+        self.assertEqual(api.request(switch, {'device_id': 'test', 'expected_revision': 1,
+                                              'node_id': node, 'confirm': True})[0], 409)
         self.assertFalse(api.request(ACC + '/status')[2]['config']['dataplane_available'])
 
 

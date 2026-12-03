@@ -44,17 +44,7 @@ class _Job:
         self.pause = threading.Event()
         self.cancel = threading.Event()
         self.response = None
-_TUIC_TAG = 'v1.0.0'
-_TUIC_DIGESTS = {
-    'tuic-server-1.0.0-aarch64-apple-darwin': '9533342f89a99c2373ab8c23cd781c4e1bb3b03e2c1d0489c71f3b5af5984f06',
-    'tuic-server-1.0.0-x86_64-apple-darwin': '990ab24b4020a3d6099d01d414e4449e5e451375ca23d84a22de4998ef1c59b8',
-    'tuic-server-1.0.0-aarch64-unknown-linux-musl': '2ab196f2c1a0de1c626c2610818a6b05e101712d8372f6a92d4656581dfb0f1f',
-    'tuic-server-1.0.0-x86_64-unknown-linux-musl': '869b3934d41961abc5807d8126793a173197242499bb3350d28b715f7cc37362',
-    'tuic-client-1.0.0-aarch64-apple-darwin': '25cda50a3229631725f9c306829c98e003ddaea73a77db228bd11ff0d092da49',
-    'tuic-client-1.0.0-x86_64-apple-darwin': '311f284548d81dc56114c64d3f36d0411f7523cfcf66e87cedade66f0a2ac880',
-    'tuic-client-1.0.0-aarch64-unknown-linux-musl': '308b81f999ca2bd8ca4aa7d219e073f851399f7a9de663d4f630fcc57228b895',
-    'tuic-client-1.0.0-x86_64-unknown-linux-musl': '26280caf5f26b5a380f88b5c283a4048ccc9967077ea9cbf1e6678ea7698313b',
-}
+_CORE_LOCK = json.loads(Path(__file__).with_name('core-lock.json').read_text(encoding='utf-8'))
 
 
 def _platform_key(system, machine):
@@ -84,7 +74,6 @@ def _asset(core_id, tag, system, machine):
     if core_id == 'mihomo':
         target = f'{os_name}-{arch}'
         if (os_name, arch) == ('linux', 'amd64'):
-            # The generic upstream Linux amd64 package requires the v3 instruction set.
             target += '-v1'
         return f'mihomo-{target}-{tag}.gz', 'gz', 'mihomo'
     if core_id == 'hysteria2':
@@ -99,7 +88,7 @@ def _asset(core_id, tag, system, machine):
             ('linux', 'arm64'): 'aarch64-unknown-linux-musl',
         }[(os_name, arch)]
         if core_id == 'tuic-server':
-            if tag != _TUIC_TAG:
+            if tag != _CORE_LOCK['tuic-server']['version']:
                 raise ValueError('TUIC Server 版本尚未锁定')
             return f'tuic-server-{version}-{target}', 'raw', 'tuic-server'
         return f'shadowsocks-v{version}.{target}.tar.xz', 'tar', 'ssserver'
@@ -133,16 +122,6 @@ def core_client_binary(data_dir, core_id, server_binary=None):
 
 def missing_core_client(data_dir, core_id, server_binary=None):
     return core_id in _CLIENTS and not core_client_binary(data_dir, core_id, server_binary)
-
-
-_REPOS = {
-    'xray-core': 'XTLS/Xray-core',
-    'sing-box': 'SagerNet/sing-box',
-    'mihomo': 'MetaCubeX/mihomo',
-    'hysteria2': 'apernet/hysteria',
-    'shadowsocks-rust': 'shadowsocks/shadowsocks-rust',
-    'tuic-server': 'Siglud/tuic',
-}
 
 
 def _check_url(url):
@@ -304,35 +283,6 @@ def _download(opener, url, digest, data_path, meta_path, progress, job):
         _close_response(response)
 
 
-def _read_limited(response, progress=None):
-    total_size = 0
-    headers = getattr(response, 'headers', None)
-    if headers is not None:
-        try:
-            total_size = max(0, int(headers.get('Content-Length') or 0))
-        except (TypeError, ValueError):
-            total_size = 0
-    chunks = []
-    total = 0
-    mark = None
-    while True:
-        block = response.read(64 * 1024)
-        if not block:
-            break
-        total += len(block)
-        if total > MAX_BYTES:
-            raise ValueError('安装包过大')
-        chunks.append(block)
-        if progress:
-            step = (total * 100 // total_size) if total_size else total // (256 * 1024)
-            if step != mark:
-                progress(total, total_size)
-                mark = step
-    if progress:
-        progress(total, total_size)
-    return b''.join(chunks)
-
-
 def _member_ok(name, wanted):
     parts = Path(name).parts
     return bool(parts) and '..' not in parts and not name.startswith('/') and parts[-1] == wanted
@@ -387,28 +337,19 @@ def _version_tuple(text):
     return tuple(int(part) for part in match.groups()) if match else None
 
 
-def _fetch_release(core_id, opener):
-    repo = _REPOS.get(core_id)
-    if not repo:
+def _locked_release(core_id):
+    if core_id not in _CORE_LOCK:
         raise ValueError('没有这个内核')
-    release_ref = f'tags/{_TUIC_TAG}' if core_id == 'tuic-server' else 'latest'
-    release_url = f'https://api.github.com/repos/{repo}/releases/{release_ref}'
-    _check_url(release_url)
-    request = Request(release_url, headers={'User-Agent': 'HopWorld-Router', 'Accept': 'application/vnd.github+json'})
-    try:
-        with opener(request, 30) as response:
-            release = json.loads(_read_limited(response).decode('utf-8'))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError('无法读取官方发布信息') from exc
-    tag = release.get('tag_name')
-    if not isinstance(tag, str) or not _version_tuple(tag):
-        raise ValueError('官方发布信息无效')
-    return release
+    entry = _CORE_LOCK[core_id]
+    return {'tag_name': entry['version'], 'assets': [
+        {'name': name, 'digest': 'sha256:' + asset['sha256'], 'browser_download_url': asset['source']}
+        for name, asset in entry['assets'].items()
+    ]}
 
 
-def check_update(core_id, current, opener=None):
-    """Return whether the official release is newer than the running copy."""
-    tag = _fetch_release(core_id, opener or _open)['tag_name']
+def check_update(core_id, current):
+    """Compare the running copy to the release pinned by this Router build."""
+    tag = _locked_release(core_id)['tag_name']
     installed = _version_tuple(current) if current else None
     if current and not installed:
         raise ValueError('读不到当前版本，没有开始下载')
@@ -417,7 +358,7 @@ def check_update(core_id, current, opener=None):
 
 def install_core(data_dir, core_id, opener=None, system=None, machine=None, progress=None, current=None, *,
                  finalize_lock=None, check_finalize=None, check_binary=None, retain_previous=None):
-    """Install one core under data_dir/bin. The bytes must match GitHub's asset digest."""
+    """Install one core under data_dir/bin. Require the release asset digest pinned by this Router build."""
     def report(stage, received=0, total=0):
         if progress:
             progress({'stage': stage, 'received': received, 'total': total})
@@ -427,7 +368,7 @@ def install_core(data_dir, core_id, opener=None, system=None, machine=None, prog
     try:
         opener = opener or _open
         report('release')
-        release = _fetch_release(core_id, opener)
+        release = _locked_release(core_id)
         tag = release['tag_name']
         installed = _version_tuple(current) if current else None
         if current and not installed:
@@ -448,10 +389,8 @@ def install_core(data_dir, core_id, opener=None, system=None, machine=None, prog
             asset = next((item for item in assets if isinstance(item, dict) and item.get('name') == name), None) if isinstance(assets, list) else None
             digest = asset.get('digest') if asset else None
             download_url = asset.get('browser_download_url') if asset else None
-            if not isinstance(digest, str) or not digest.startswith('sha256:') or not isinstance(download_url, str):
-                raise ValueError('官方发布包没有可校验的 SHA256')
-            if core_id == 'tuic-server' and digest != f'sha256:{_TUIC_DIGESTS[name]}':
-                raise ValueError('TUIC 安装包与锁定的 SHA256 不一致')
+            if not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest) or not isinstance(download_url, str):
+                raise ValueError('安装包缺少锁定的 SHA256 或下载地址')
             _check_url(download_url)
             report('download')
             data_path, meta_path = _partial_paths(data_dir, partial_name)

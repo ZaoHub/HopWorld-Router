@@ -48,3 +48,32 @@
 | SSH 与高权限恢复 | 网关启用仍受预检和后端闸门限制。统一 L3 环境接入后，需要 Linux 实机证明管理 API、SSH、失败回滚及旧服务共存 |
 
 Python 全量 370 项通过，另跑 HW-NET-1 与质量控制面的定向测试及 HTTP 集成测试 44 项。可复跑的回环入口为 `python -m tests.e2e_independent_cores`（`HOPWORLD_TEST_DUAL_STACK=1`）、`python -m tests.e2e_certificate_renewal`、`python -m tests.e2e_relay` 和 `python -m tests.e2e_upstream_quality`。所需二进制环境变量见脚本开头。第 9 项已取得的 WireGuard 隔离隧道结果见 [HW-WG-1 验收记录](wireguard/e2e-report.md)。
+
+
+## Ubuntu 服务器验收补记（2026-12-02）
+
+生产进程运行 `f19b0d7`，安装包版本为 1.0.7，线上 SQLite 已有 `hw-net-1` 和 `hw-wg-1` revision 1。公网登录页返回 HTTP 200，TLS 校验通过，设备 API 无凭据返回 `UNAUTHORIZED`。隔离测试使用已部署代码与独立数据库。
+
+- 50 台并发设备获得 50 个唯一地址。12 路相同幂等键返回同一租约，固定地址跨两个独立 Python 进程保留。配对、撤销、令牌过期、策略回滚及 ETag/304 通过。
+- 服务器定向套件 59 项通过，首次因缺少 age 跳过的加密备份用例使用临时 age 二进制补跑通过。SQLite 备份恢复和 DDNS 模拟提供商用例通过。
+- 独立 Linux 网络命名空间内，六内核双栈回环 TCP/UDP、单内核停机后其余订阅保持、启用项恢复、Hysteria 2 证书切换、FRP TCP/UDP 与重连均通过。五个内核使用服务器已有二进制，TUIC、FRP 和 age 使用校验摘要后的临时二进制。Xray 受控回显和 UDP 挑战通过，上游停止后未发现直连旁路。
+- 网关预检返回 `READY_FOR_TOPOLOGY`。启用请求由部署代码以 `CONFIG_APPLY_FAILED` 拒绝，原因为缺少 L3 后端。检查前后双栈策略规则、主路由表和 nftables 规则一致，生产 Router 进程持续运行，SSH 可用。
+- 生产数据库没有已登记的出口节点或日本出口池。缺少后端和实际出口拓扑时，网关公网 IP、新连接切换、NAT、DNS 及 IPv6 防漏仍待验收。系统重启恢复与 HopWorld 真机同步也待验收。
+
+
+## WireGuard L3 转发（2026-12-03）
+
+在专用 `hwr-wireguard` 网络命名空间内，`HOPWORLD_WG_RUNTIME=isolated` 和 `HOPWORLD_WG_L3=1` 显式启用 IPv4 转发。进程需要网管权限、现有 WireGuard 和 age 依赖。专用命名空间由部署方提供 IPv4 转发、可达的 WireGuard UDP 底层网络和默认路由。IPv4 反向路径检查可使用宽松模式，避免把来自已指定隧道的回包按底层默认接口丢弃。部署应先提供可独立维护的管理与 SSH 通道。
+
+1. 使用现有 WireGuard 管理接口创建入站、绑定设备租约并启动。导入并启动授权的 WireGuard 上游。上游需声明 `0.0.0.0/0`，每个上游的 IPv4 隧道地址应唯一，并配置隧道内可达的 IPv4 DNS。
+2. 配置 `HOPWORLD_QUALITY_HTTPS_URL` 和 `HOPWORLD_QUALITY_HTTPS_IP` 指向受信 HTTPS 回显。回显返回 `ip`、`country_code` 和 `geo_source`。可用 `HOPWORLD_QUALITY_UDP_IP`、`HOPWORLD_QUALITY_UDP_PORT` 配置独立回显来验证 UDP。
+3. 在出口池登记并验证上游，对已绑定的设备选择网关策略。`GET /api/v1/net/devices/me/wireguard/config` 返回 `scope=policy_gateway`、默认路由和隧道 DNS，`forwarding` 标示配置状态。策略响应的 `X-HopWorld-Dataplane` 同步该状态。
+4. IPv4 正向和反向流量按租约、出口接口和连接标记过滤。TCP/UDP 53 只允许经虚拟网关发往选中上游的 DNS。未经 UDP 回显验证时仅允许 TCP DNS。其他加密应用流量仍受隧道路径约束，公网 IPv6 在服务端阻断。连接换线使用新的连接标记，旧连接可能中断。
+5. 停止、撤销或证据过期会收紧 nftables 条件。策略失败保留原路径。启用健康监测和自动切换授权，并选用同地区容灾后，探测失败才会触发同国候选复查。手动切换与自动故障切换均写入调度审计。回撤可先将设备切回直连策略或撤销网关绑定，再停止独立实例及清理专用网络命名空间。
+
+数据面使用现有策略表、K7 表及出口探测表，无新增数据库迁移。可用 `PYTHONPATH=. python3 -m tests.e2e_wireguard_l3` 在一次性 Linux 环境中复跑。受控回显中的日本地区和公网地址是测试数据，真实日本公网出口仍需授权上游和回显端点。
+
+
+### L3 实测
+
+在 Ubuntu 22.04、Linux 5.15 的服务器上，以独立命名空间和临时数据库运行两种后端。Linux 内核态与 wireguard-go 都通过了两条 WireGuard 出口、IPv4 NAT、网关 DNS、IPv6 阻断、显式换池、同地区自动切换、停机防直连、策略回滚、证据过期阻断及撤销。模拟的证据过期由真实 nftables 元素超时执行。系统级重启、公网出口地区和 HopWorld 真机仍待验收。

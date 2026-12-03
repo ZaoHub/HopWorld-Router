@@ -159,7 +159,7 @@ class ComponentTests(unittest.TestCase):
         previous = b'#!/bin/sh\necho Mihomo v1.0.0\n'
         binary.write_bytes(previous)
         binary.chmod(0o755)
-        with patch('router.core_install._fetch_release', return_value=release), patch('router.core_install._download', return_value=payload):
+        with patch('router.core_install._locked_release', return_value=release), patch('router.core_install._download', return_value=payload):
             job = service.submit('K3', args, 'admin')
             duplicate = service.submit('K3', args, 'admin')
             with self.assertRaisesRegex(ValueError, '用于其他操作'):

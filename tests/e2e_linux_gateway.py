@@ -20,6 +20,7 @@ from e2e_independent_cores import echo, stop
 from e2e_network_security import DoH, QUERY_TYPES, command, run_core
 from router.egress_guard import IP, NFT, TABLE, change_rules
 from router.gateway_namespace import worker_authority, worker_command
+from router.gateway_status import read_status
 from router.linux_gateway import Gateway
 from router.security_dns import require_sing_box_version
 
@@ -147,6 +148,7 @@ def main():
     target_port = socks_port + 1
     stun_port = socks_port + 2
     underlay = os.environ.get('HOPWORLD_TEST_GATEWAY_UNDERLAY', '4')
+    status_only = os.environ.get('HOPWORLD_TEST_GATEWAY_STATUS_ONLY') == '1'
     upstream_ip, edge_ip, transit_ip = (WAN6+'1', WAN6+'2', TRANSIT6+'2') if underlay == '6' else (
         WAN4+'1', WAN4+'2', TRANSIT4+'2')
     design = dict(worker=worker, edge=edge, lan='lan0', worker_transit='uplink0', edge_transit='transit0', uplink='wan0',
@@ -221,25 +223,35 @@ def main():
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         stack.callback(stop, capture)
         log = root / 'gateway.log'
-        runner = start_gateway(stack, [*launcher, 'run', *args], env, log)
-        for host in (WAN4+'1', WAN6+'1'):
-            exercise(client, 'dns', host, 53)
-            exercise(client, 'echo', host, target_port)
-            exercise(client, 'stun', host, stun_port)
-        assert set(QUERY_TYPES) >= {1, 28}
-        print(f'PASS: IPv{underlay} SOCKS underlay, LAN TCP/UDP 53, dual-stack TCP/UDP and STUN', flush=True)
+        runner = start_gateway(stack, [*launcher, 'run', '--report-status', *args], env, log)
+        assert read_status()['kill_switch'] == 'RULES_OBSERVED'
+        if not status_only:
+            for host in (WAN4+'1', WAN6+'1'):
+                exercise(client, 'dns', host, 53)
+                exercise(client, 'echo', host, target_port)
+                exercise(client, 'stun', host, stun_port)
+            assert set(QUERY_TYPES) >= {1, 28}
+            print(f'PASS: IPv{underlay} SOCKS underlay, LAN TCP/UDP 53, dual-stack TCP/UDP and STUN', flush=True)
         stop(upstream)
-        for host in (WAN4+'1', WAN6+'1'):
-            exercise(client, 'blocked', host, target_port)
-            exercise(client, 'dns-fail', host, 53)
+        if not status_only:
+            for host in (WAN4+'1', WAN6+'1'):
+                exercise(client, 'blocked', host, target_port)
+                exercise(client, 'dns-fail', host, 53)
+            print('PASS: upstream outage blocked TCP, UDP and DNS', flush=True)
         command([IP, 'netns', 'exec', worker, NFT, 'delete', 'table', 'inet', TABLE])
         for host in (WAN4+'1', WAN6+'1'):
             exercise(worker, 'blocked', host, target_port)
-        os.kill(gateway_pid(worker), signal.SIGKILL)
         assert runner.wait(timeout=8) != 0, log.read_text()
+        assert '无法核验网关防火墙规则' in log.read_text(), log.read_text()
+        assert read_status()['status'] == 'INCONCLUSIVE'
         assert 'accept' not in change_rules('status', edge)
         command([*launcher, 'check', *args], env=env)
-        print('PASS: upstream outage, inner rule removal, and worker crash all fail closed', flush=True)
+        print('PASS: inner rule removal blocked WAN traffic and withdrew the active gateway report', flush=True)
+
+        crashed = start_gateway(stack, [*launcher, 'run', *args], env, root / 'crashed.log')
+        os.kill(gateway_pid(worker), signal.SIGKILL)
+        assert crashed.wait(timeout=8) != 0
+        assert 'accept' not in change_rules('status', edge)
 
         restarted = start_gateway(stack, [*launcher, 'run', *args], env, root / 'restarted.log')
         child = gateway_pid(worker)

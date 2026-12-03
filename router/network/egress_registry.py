@@ -113,11 +113,11 @@ def probe(network, actor, node_id, device_id=None):
                 if (rules['route_mode'] != 'router_gateway' or pool is None
                         or node_id not in json.loads(pool['node_ids']) or node['country_code'] != rules['country_code']):
                     raise NetError('NOT_FOUND', 'Egress node was not found', 404, False)
-        if node['kind'] == 'wireguard_peer':
-            raise NetError('UPSTREAM_UNSUPPORTED', 'WireGuard routed egress verification is unavailable', 409)
         transport = network.probe_transport or builtin
         try:
             raw = None
+            if node['kind'] == 'wireguard_peer':
+                raw = network.wireguard.probe_egress(node['upstream_ref'])
             if transport is builtin and node['kind'] == 'remote_proxy':
                 raw = network.quality.egress_evidence(node['upstream_ref'])
             if raw is None:
@@ -142,6 +142,8 @@ def probe(network, actor, node_id, device_id=None):
                      measured['rtt_ms'], measured['loss'], measured['reason']),
                 )
                 db.execute('UPDATE net_egress_nodes SET status=? WHERE id=?', (measured['status'], node_id))
+                if node['kind'] == 'wireguard_peer':
+                    network.wireguard.reconcile(db)
             audit(db, now, actor, 'egress.probe', node_id, {
                 'status': measured['status'], 'reason': measured['reason'], 'evidence': _evidence(measured),
             })
@@ -172,7 +174,7 @@ def choose_nodes(nodes, pool, country, current_id, last_switch, now, require_udp
         members = [node for node in members if node['kind'] != 'local_direct']
     if current_id:
         members = [node for node in members if node['kind'] != 'local_direct' or node['id'] == current_id]
-    verified = [node for node in members if node['status'] == 'verified' and node['kind'] != 'wireguard_peer']
+    verified = [node for node in members if node['status'] == 'verified']
     if require_udp:
         verified = [node for node in verified if node['udp_ok']]
     if require_ipv6:
@@ -224,6 +226,7 @@ def pools_for_device(network):
 def admin_view(network):
     view = _views(network)
     view['upstreams'] = _upstreams(network.store)
+    view['wireguard_routing'] = network.wireguard.runtime.capabilities()['egress_routing']
     with network.store.connect() as db:
         candidates = db.execute('''SELECT id,name FROM wg_interfaces WHERE role='outbound_peer'
             AND id NOT IN (SELECT upstream_ref FROM net_egress_nodes WHERE kind='wireguard_peer') ORDER BY name''')
@@ -266,9 +269,6 @@ def _load_nodes(db, now):
         else:
             node.update(observed_ip=None, ip_family=None, geo_source='', tcp_ok=False, udp_ok=False,
                         reason='', probed_at=None)
-        if node['kind'] == 'wireguard_peer':
-            node.update(status='unknown', observed_ip=None, ip_family=None, geo_source='', tcp_ok=False,
-                        udp_ok=False, reason='wireguard_routing_unavailable', probed_at=None)
         nodes.append(node)
     return nodes
 

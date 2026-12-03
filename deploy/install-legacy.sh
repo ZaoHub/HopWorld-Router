@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+install_management_cli() {
+  local source=$1
+  if [[ -f "$source/deploy/hopworld-router-check.sh" ]]; then
+    install -m 755 "$source/deploy/hopworld-router-check.sh" /usr/local/bin/hopworld-router
+  fi
+}
+
 install_traffic_helper() {
   local source=$1 tmp
   install -d -m 755 /usr/lib/hopworld-router/deploy
@@ -60,6 +67,7 @@ main() (
   if [[ -L "$root/current" && -f "$unit" ]] && grep -Fxq "WorkingDirectory=$root/current" "$unit"; then
     previous=$(readlink "$root/current")
     if [[ "$previous" == "$release" ]]; then
+      install_management_cli "$release"
       install_traffic_helper "$release"
       systemctl enable hopworld-router.service
       systemctl start hopworld-router.service
@@ -157,6 +165,7 @@ PY
     fi
     database_saved=1
   fi
+  install_management_cli "$release"
   switched=1
   mv -- "$stage" "$release"
   ln -s "$release" "$workdir/current"
