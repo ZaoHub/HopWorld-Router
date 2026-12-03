@@ -119,7 +119,7 @@ def request_echo(port, timeout, target, proxy_established):
         return {'rtt_ms': round((time.monotonic() - started) * 1000, 1), **parse_echo(body, ip)}
 
 
-def parse_echo(body, ip):
+def parse_echo(body, ip, hostname=None):
     if len(body) > 256:
         return {'error_code': 'invalid_echo'}
     try:
@@ -127,6 +127,8 @@ def parse_echo(body, ip):
         geo = {}
         if text.startswith('{'):
             value = json.loads(text)
+            if hostname == 'api.country.is' and isinstance(value, dict) and value.keys() == {'ip', 'country'}:
+                value = {'ip': value['ip'], 'country_code': value['country'], 'geo_source': 'country.is'}
             required = {'ip', 'country_code', 'geo_source'}
             if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'ip_type'}:
                 return {'error_code': 'invalid_echo'}

@@ -1168,6 +1168,10 @@
       [backends.kernel_wireguard, caps.backends.kernel_wireguard.eligible ? '启动时核验' : '缺少运行条件'],
       [backends.wireguard_go, caps.backends.wireguard_go.eligible ? '可尝试启动' : '缺少运行条件'],
     ]), element('p', '管理接入隧道、上游和设备绑定。出口验证在「出口 IP 池」中执行。', 'v1-net-note'), status);
+    if (caps.management_only && caps.platform === 'Linux') {
+      info.append(element('p', '系统服务安装版可在服务器上启用 K7，然后刷新本页。', 'v1-net-note'),
+        element('code', 'sudo /var/lib/hopworld-router-runtime/current/deploy/hopworld-install-k7.sh'));
+    }
     const button = (label, action, disabled = false) => {
       const node = element('button', label);
       node.type = 'button';
@@ -1206,6 +1210,10 @@
         port.querySelector('input').required = true;
         port.querySelector('input').min = item.role === 'inbound_gateway' ? '1' : '0';
         port.querySelector('input').max = '65535';
+        if (item.role === 'inbound_gateway' && caps.published_udp_port) {
+          port.querySelector('input').readOnly = true;
+          port.querySelector('input').value = caps.published_udp_port;
+        }
         edit.append(qualitySelect('后端', 'backend', backends, item.backend), port);
         if (item.role === 'inbound_gateway') edit.append(field('公布入口（含端口）', 'endpoint', item.endpoint));
         const save = element('button', '保存配置');
@@ -1243,6 +1251,10 @@
     form.querySelectorAll('input, select').forEach(input => { input.required = true; });
     form.querySelector('[name="listen_port"]').min = '1';
     form.querySelector('[name="listen_port"]').max = '65535';
+    if (caps.published_udp_port) {
+      form.querySelector('[name="listen_port"]').readOnly = true;
+      form.querySelector('[name="listen_port"]').value = caps.published_udp_port;
+    }
     form.addEventListener('submit', async event => {
       event.preventDefault();
       create.disabled = true;

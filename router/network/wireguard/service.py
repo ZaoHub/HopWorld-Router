@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -14,6 +15,7 @@ from router.network.errors import NetError, iso, parse_iso
 from router.network.migrations import audit, immediate
 from router.network.wireguard import config, routing
 from router.network.wireguard.runtime import Runtime
+from router.network.wireguard.worker import RemoteRuntime
 
 
 LOGGER = logging.getLogger(__name__)
@@ -23,7 +25,8 @@ FIELDS = {'backend', 'listen_port', 'endpoint', 'mtu'}
 class WireGuard:
     def __init__(self, network):
         self.network = network
-        self.runtime = Runtime()
+        path = os.environ.get('HOPWORLD_WG_WORKER_SOCKET')
+        self.runtime = RemoteRuntime(path) if path else Runtime()
         self._probe_due = {}
 
     @property
@@ -38,6 +41,10 @@ class WireGuard:
         except sqlite3.IntegrityError as exc:
             code = 'WG_PORT_CONFLICT' if 'wg_interfaces.listen_port' in str(exc) else 'WG_PEER_CONFLICT'
             raise NetError(code, 'WireGuard resource already has a conflicting assignment', 409) from None
+
+    def _check_published_port(self, fields):
+        if isinstance(self.runtime, RemoteRuntime) and fields['listen_port'] != 51820:
+            raise config.invalid('K7 managed gateway uses UDP port 51820')
 
     def _now(self):
         return iso(self.network.now())
@@ -108,6 +115,7 @@ class WireGuard:
         if not isinstance(network_id, str):
             raise config.invalid('network_id')
         fields = self._parameters(data)
+        self._check_published_port(fields)
         with self.transaction() as db:
             addresses = self._addresses(db, network_id)
             row = self._insert(db, 'inbound_gateway', network_id, fields, addresses, [])
@@ -123,6 +131,7 @@ class WireGuard:
                 raise NetError('POLICY_STALE', 'WireGuard draft changed', 409)
             if row['role'] == 'inbound_gateway':
                 fields = self._parameters(data, dict(row))
+                self._check_published_port(fields)
                 addresses = self._addresses(db, row['network_id'])
             else:
                 if 'endpoint' in data or not isinstance(data.get('backend', row['backend']), str):
@@ -155,7 +164,7 @@ class WireGuard:
             return {'preview': {**spec, 'backend': backend}, 'fingerprint': fingerprint, 'imported': False}
         if data.get('fingerprint') != fingerprint:
             raise config.invalid('confirmation fingerprint')
-        public = self.runtime.call('wg', 'pubkey', input=secrets['private_key'].encode()).stdout.decode().strip()
+        public = self.runtime.public_key(secrets['private_key'])
         if any(peer['public_key'] == public for peer in spec['peers']):
             raise config.invalid('local key matches upstream peer')
         encrypted = self.runtime.encrypt(secrets)
@@ -271,13 +280,13 @@ class WireGuard:
                 continue
             spec = self._spec(db, row, applied=True)
             if self.runtime._owned(spec):
-                batches.append(self.runtime.rule_bytes(spec))
+                batches.append(spec)
                 addresses = {peer['address'] for peer in spec['leases'] if peer['device_id'] == device_id}
                 updated |= any(route[0] in addresses for route in spec.get('routes', ()))
         if require_route and not updated:
             raise NetError('WG_INTERFACE_NOT_READY', 'An active IPv4 WireGuard peer and verified WireGuard exit are required', 409)
         if batches:
-            self.runtime.apply_rules(b'\n'.join(batches))
+            self.runtime.reconcile_rules(batches)
         return updated
 
     def probe_egress(self, upstream_id):
@@ -288,7 +297,7 @@ class WireGuard:
             spec = self._spec(db, row, applied=True)
             if row['desired_state'] != 'running' or self.runtime.status(spec)['state'] != 'running':
                 raise NetError('WG_INTERFACE_NOT_READY', 'Start the WireGuard outbound first', 409)
-        return routing.probe(self.runtime, spec, self.network.quality.target, self.network.quality.udp_target)
+        return self.runtime.probe(spec, self.network.quality.target, self.network.quality.udp_target)
 
     def refresh_egress(self):
         if not routing.enabled(self.runtime) or not self.network.quality.target:

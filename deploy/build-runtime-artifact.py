@@ -23,6 +23,7 @@ INCLUDE_FILES = (
     'deploy/hopworld-install-runtime.sh',
     'deploy/hopworld-router-check.sh',
     'deploy/hopworld-tuic-traffic',
+    'deploy/hopworld-install-k7.sh',
     'deploy/debian/hopworld-router-tuic-traffic.sudoers',
 )
 

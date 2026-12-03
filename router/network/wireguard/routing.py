@@ -2,7 +2,6 @@
 
 import ipaddress
 import json
-import os
 import secrets
 import socket
 import ssl
@@ -14,12 +13,7 @@ from router.network.errors import NetError
 
 
 def enabled(runtime):
-    if os.environ.get('HOPWORLD_WG_L3') != '1' or not runtime._isolated():
-        return False
-    try:
-        return Path('/proc/sys/net/ipv4/ip_forward').read_text().strip() == '1'
-    except OSError:
-        return False
+    return runtime.forwarding_enabled()
 
 
 def mark(spec):
@@ -114,7 +108,7 @@ def probe(runtime, spec, target, udp_target):
             try:
                 client.request('GET', path, headers={'Host': host, 'Connection': 'close'})
                 with client.getresponse() as response:
-                    result = parse_echo(response.read(257), ip) if response.status == 200 else {}
+                    result = parse_echo(response.read(257), ip, host) if response.status == 200 else {}
             except HTTPException as exc:
                 raise ValueError('Invalid WireGuard echo response') from exc
             finally:

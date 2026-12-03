@@ -87,3 +87,15 @@ python3 -m router.database_backup /path/to/router.db-before-hw-wg-1.db \
 4. 在 HopWorld macOS/iOS 复用现有隧道协调器完成设备私钥保存、接入配置、正常切换和撤销清理。
 
 后端和命名空间行为参考 [wg(8)](https://git.zx2c4.com/wireguard-tools/about/src/man/wg.8)、[WireGuard 网络命名空间](https://www.wireguard.com/netns/) 和 [wireguard-go 项目](https://git.zx2c4.com/wireguard-go/about/)。
+
+## 在现有管理面板启用 K7
+
+对使用 systemd、APT 和签名运行时的 Linux 安装，先从更新中心安装包含 K7 的运行时，再以 root 执行：
+
+```sh
+/var/lib/hopworld-router-runtime/current/deploy/hopworld-install-k7.sh
+```
+
+安装器启用一个隔离网络命名空间和后台进程，并重启现有 Router 服务。启用后在原管理面板的「WireGuard」页操作。后台与管理面板通过本地 Unix 套接字通信。
+
+系统服务版为接入网关转发公网 IPv4 UDP 51820。若使用云防火墙，需允许这个端口。上游配置在各自管理面板导入，私钥由该服务器自己的 age 密钥加密保存。完成准确的国家探测后，再从「虚拟 IP 管理」发布节点。

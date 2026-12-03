@@ -36,8 +36,15 @@ class Runtime:
             marker = Path('/run/netns/hwr-wireguard')
             caps = next(line.split()[1] for line in Path('/proc/self/status').read_text().splitlines()
                         if line.startswith('CapEff:'))
-            return (not marker.is_symlink() and current.samefile(marker)
-                    and not current.samefile('/proc/1/ns/net') and bool(int(caps, 16) & (1 << 12)))
+            if marker.is_symlink() or not current.samefile(marker) or not int(caps, 16) & (1 << 12):
+                return False
+            try:
+                return not current.samefile('/proc/1/ns/net')
+            except PermissionError:
+                identity = Path('/run/hopworld-k7-net/host-netns-inode')
+                info = identity.stat(follow_symlinks=False)
+                return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+                        and current.stat().st_ino != int(identity.read_text().strip()))
         except (OSError, ValueError, StopIteration):
             return False
 
@@ -61,7 +68,7 @@ class Runtime:
         tools_ready = all(tools[name] for name in ('wg', 'ip', 'nft'))
         tun = linux and os.access('/dev/net/tun', os.R_OK | os.W_OK)
         vault = bool(tools['age'] and self._identity() and os.environ.get('HOPWORLD_WG_AGE_RECIPIENT'))
-        l3 = bool(tools_ready and vault and routing.enabled(self))
+        l3 = bool(tools_ready and vault and self.forwarding_enabled())
         return {
             'platform': platform.system(), 'isolated_namespace': isolated, 'secrets_ready': vault,
             'management_only': not (isolated and tools_ready and vault),
@@ -74,6 +81,17 @@ class Runtime:
                        else '仅允许隔离网络中的隧道验证' if isolated and tools_ready and vault
                        else '需要 Linux 专用网络命名空间、网络管理权限、WireGuard 工具和 age 密钥'),
         }
+
+    def forwarding_enabled(self):
+        if os.environ.get('HOPWORLD_WG_L3') != '1' or not self._isolated():
+            return False
+        try:
+            return Path('/proc/sys/net/ipv4/ip_forward').read_text().strip() == '1'
+        except OSError:
+            return False
+
+    def probe(self, spec, target, udp_target):
+        return routing.probe(self, spec, target, udp_target)
 
     def call(self, tool, *args, input=None, strict=True, pass_fds=()):
         binary = self._tools()[tool]
@@ -107,9 +125,12 @@ class Runtime:
             raise NetError('WIREGUARD_UNSUPPORTED', 'WireGuard age identity is unavailable', 409)
         return json.loads(self.call('age', '-d', '-i', identity, input=blob).stdout)
 
+    def public_key(self, private):
+        return self.call('wg', 'pubkey', input=private.encode()).stdout.decode().strip()
+
     def generate(self):
         private = self.call('wg', 'genkey').stdout
-        public = self.call('wg', 'pubkey', input=private).stdout.decode().strip()
+        public = self.public_key(private.decode().strip())
         return public, self.encrypt({'private_key': private.decode().strip(), 'preshared_keys': {}})
 
     def _link(self, name):
@@ -161,6 +182,10 @@ class Runtime:
         outbound_mark = (routing.mark(spec) if routing.enabled(self) and spec['role'] == 'outbound_peer'
                          and routing.outbound(spec) else None)
         return wireguard_rules(spec['name'], self._table(spec), self._alias(spec), leases, routes, outbound_mark).encode()
+    def reconcile_rules(self, specs):
+        if specs:
+            self.apply_rules(b'\n'.join(self.rule_bytes(spec) for spec in specs))
+
     def apply_rules(self, rules):
         self.call('nft', '--check', '-f', '-', input=rules)
         self.call('nft', '-f', '-', input=rules)
