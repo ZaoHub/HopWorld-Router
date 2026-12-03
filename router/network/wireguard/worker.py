@@ -6,6 +6,7 @@ import logging
 import os
 import socket
 import socketserver
+import sqlite3
 from pathlib import Path
 
 from router.network.errors import NetError
@@ -22,6 +23,8 @@ LOGGER = logging.getLogger(__name__)
 def encode(value):
     if isinstance(value, bytes):
         return {'__bytes__': base64.b64encode(value).decode('ascii')}
+    if isinstance(value, sqlite3.Row):
+        return dict(value)
     raise TypeError(type(value).__name__)
 
 

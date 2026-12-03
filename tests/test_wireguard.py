@@ -72,6 +72,15 @@ class WireGuardConfigTests(unittest.TestCase):
         self.assertIn('iifname "hwi-0123456789" counter drop', rules)
         self.assertIn('oifname "hwi-0123456789" counter drop', rules)
 
+    def test_gateway_dns_udp_is_restricted_to_the_tunnel_resolver(self):
+        rules = wireguard_rules('hwi-0123456789', 'hwg_0123456789', 'hopworld-k7:' + 'a' * 32,
+                                [('10.20.0.2', '10.20.0.1', 60)],
+                                [('10.20.0.2', '10.20.0.1', 60, 'hwo-0123456789',
+                                  0x40000001, '10.2.0.2', '10.2.0.1', False, 1240)])
+        self.assertIn('ip daddr 10.20.0.1 meta l4proto { tcp, udp } th dport 53 dnat ip to 10.2.0.1', rules)
+        self.assertIn('ct status dnat ip daddr 10.2.0.1 meta l4proto { tcp, udp } th dport 53 accept', rules)
+        self.assertIn('meta l4proto { tcp, icmp } accept', rules)
+
 
 class WireGuardContractTests(unittest.TestCase):
     def setUp(self):

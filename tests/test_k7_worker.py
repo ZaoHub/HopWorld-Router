@@ -1,4 +1,5 @@
 import socketserver
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -32,7 +33,10 @@ class WorkerTest(unittest.TestCase):
                 try:
                     self.assertTrue(client.forwarding_enabled())
                     _, encrypted = client.generate()
-                    self.assertEqual(client.start({'name': 'wg-test'}, encrypted)['state'], 'running')
+                    with sqlite3.connect(':memory:') as db:
+                        db.row_factory = sqlite3.Row
+                        row = db.execute("SELECT 'wg-test' AS name").fetchone()
+                    self.assertEqual(client.start(row, encrypted), {'state': 'running', 'name': 'wg-test'})
                     with self.assertRaises(NetError) as failure:
                         client.start({}, b'wrong')
                     self.assertEqual(failure.exception.code, 'WG_CONFIG_INVALID')

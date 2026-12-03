@@ -6,7 +6,7 @@ if [[ $(id -u) != 0 ]]; then
   echo '请以 root 启用 K7' >&2
   exit 1
 fi
-anchor=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+anchor=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 router_root=$(systemctl show hopworld-router.service -p WorkingDirectory --value)
 router_user=$(systemctl show hopworld-router.service -p User --value)
 router_group=$(systemctl show hopworld-router.service -p Group --value)

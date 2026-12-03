@@ -209,14 +209,13 @@ def wireguard_rules(interface, table, owner, leases, routes=(), outbound_mark=No
         pair = f'{ingress} oifname "{name}" ct direction original ct mark {tag}'
         classify.append(f'{ingress} ct mark 0 ct mark set {tag}')
         classify.append(f'{ingress} ct mark {tag} meta mark set {tag}')
-        dns_protocols = '{ tcp, udp }' if udp_ok else 'tcp'
-        dns.append(f'{ingress} ct mark {tag} ip daddr {gateway} meta l4proto {dns_protocols} th dport 53 dnat ip to {resolver}')
+        dns.append(f'{ingress} ct mark {tag} ip daddr {gateway} meta l4proto {{ tcp, udp }} th dport 53 dnat ip to {resolver}')
         reply = f'iifname "{name}" oifname "{interface}" ip daddr @{lease} ct direction reply ct mark {tag}'
         clamp = f'tcp flags & syn == syn tcp option maxseg size > {mss} tcp option maxseg size set {mss}'
         forward.extend((
             f'{pair} {clamp}',
             f'{reply} {clamp}',
-            f'{pair} ct status dnat ip daddr {resolver} meta l4proto {dns_protocols} th dport 53 accept',
+            f'{pair} ct status dnat ip daddr {resolver} meta l4proto {{ tcp, udp }} th dport 53 accept',
             f'{pair} meta l4proto {{ tcp, udp }} th dport {{ 53, 853 }} drop',
             f'{pair} ip daddr != {excluded} meta l4proto {"{ tcp, udp, icmp }" if udp_ok else "{ tcp, icmp }"} accept',
             f'{reply} ct state established,related accept',
