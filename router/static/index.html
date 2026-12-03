@@ -137,7 +137,7 @@
   </aside>
   <main class="page v1-page">
     <div class="v1-heading">
-      <div><h1 id="v1-title">首页</h1><p id="v1-subtitle">运行概览</p></div>
+      <div><a id="v1-heading-back" class="v1-heading-back" href="#cores" hidden aria-label="返回内核管理"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></a><h1 id="v1-title">首页</h1><p id="v1-subtitle">运行概览</p></div>
       <div class="v1-actions" id="v1-heading-actions"></div>
       <div class="v1-traffic-ranges" id="v1-traffic-ranges" role="group" aria-label="流量时间范围" hidden>
         <button type="button" data-traffic-range="live" aria-pressed="true">实时</button>
@@ -183,7 +183,62 @@
       </div>
     </section>
     <section class="v1-view" data-v1-view="cores" hidden>
-      <section id="v1-component-catalog" aria-label="组件目录">
+      <div id="v1-component-ops">
+        <div class="v1-cores-metrics">
+          <div id="v1-core-metrics" class="v1-metrics"></div>
+          <div id="v1-core-traffic" class="v1-metrics"></div>
+        </div>
+        <div class="v1-cores-layout">
+          <div class="v1-cores-main">
+          <section class="card v1-cores-board">
+            <div class="v1-core-toolbar">
+              <div class="v1-core-filters" role="group" aria-label="按状态筛选内核">
+                <button type="button" data-core-filter="all" aria-pressed="true">全部</button>
+                <button type="button" data-core-filter="running" aria-pressed="false">运行中</button>
+                <button type="button" data-core-filter="stopped" aria-pressed="false">已停止</button>
+                <button type="button" data-core-filter="not_installed" aria-pressed="false">未安装</button>
+              </div>
+              <div class="v1-core-toolbar-actions">
+                <button class="secondary" type="button" id="v1-component-open">组件目录</button>
+                <button class="secondary" type="button" id="v1-system-refresh">刷新</button>
+                <div class="v1-menu">
+                  <button class="secondary" type="button" id="v1-core-batch" data-menu-toggle aria-controls="v1-core-batch-menu" aria-haspopup="menu" aria-expanded="false">批量操作</button>
+                  <div id="v1-core-batch-menu" class="v1-menu-panel" role="menu" hidden>
+                    <button type="button" role="menuitem" data-core-batch="refresh">刷新状态</button>
+                    <button type="button" role="menuitem" data-core-batch="copy">复制所选程序路径</button>
+                    <button type="button" role="menuitem" data-core-batch="clear">清除选择</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="v1-table-wrap">
+              <table class="v1-table v1-core-table">
+                <thead>
+                  <tr>
+                    <th scope="col"><label class="v1-check"><input type="checkbox" id="v1-core-check-all" aria-label="选择当前列表中的内核"></label></th>
+                    <th scope="col">内核名称</th>
+                    <th scope="col">版本</th>
+                    <th scope="col">运行状态</th>
+                    <th scope="col">节点数</th>
+                    <th scope="col">今日流量</th>
+                    <th scope="col">监听端口（TCP / UDP）</th>
+                    <th scope="col">自动启动</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="v1-core-rows"></tbody>
+              </table>
+            </div>
+            <p class="field-hint">已安装但未由本后台托管的程序只出现在「全部」。流量仅包含有可用计数器的独立发布实例。</p>
+          </section>
+          </div>
+          <div class="v1-cores-side">
+            <aside class="card v1-core-detail" id="v1-core-detail" aria-label="内核详情"></aside>
+          </div>
+        </div>
+        <p class="v1-core-tip"><strong>提示</strong>独立发布的内核分别使用自己的进程、端口和出口。Router 重启后会恢复已启用的内核。</p>
+      </div>
+      <section id="v1-component-catalog" aria-label="组件目录" hidden>
         <div id="v1-component-counts" class="v1-metrics"></div>
         <div class="card v1-component-controls">
           <div id="v1-component-categories" class="v1-core-filters" role="group" aria-label="组件分类"></div>
@@ -201,7 +256,6 @@
       </section>
       <section id="v1-component-detail" class="card" aria-labelledby="v1-component-detail-title" hidden>
         <div class="v1-component-detail-head">
-          <a id="v1-component-back" class="secondary" href="#cores">返回组件目录</a>
           <div><h2 id="v1-component-detail-title" tabindex="-1"></h2><p id="v1-component-detail-meta" class="field-hint"></p></div>
         </div>
         <p id="v1-component-evidence" class="field-hint"></p>
@@ -210,59 +264,6 @@
         <button id="v1-component-job-cancel" type="button" class="secondary" hidden>取消下载</button>
         <div id="v1-component-tab-panel" role="tabpanel" tabindex="0"></div>
       </section>
-      <details id="v1-component-legacy" class="card">
-        <summary>六内核运维与批量操作</summary>
-      <div class="v1-cores-layout">
-        <div class="v1-cores-main">
-        <div id="v1-core-metrics" class="v1-metrics"></div>
-        <section class="card v1-cores-board">
-          <div class="v1-core-toolbar">
-            <div class="v1-core-filters" role="group" aria-label="按状态筛选内核">
-              <button type="button" data-core-filter="all" aria-pressed="true">全部</button>
-              <button type="button" data-core-filter="running" aria-pressed="false">运行中</button>
-              <button type="button" data-core-filter="stopped" aria-pressed="false">已停止</button>
-              <button type="button" data-core-filter="not_installed" aria-pressed="false">未安装</button>
-            </div>
-            <div class="v1-core-toolbar-actions">
-              <button class="secondary" type="button" id="v1-system-refresh">刷新</button>
-              <div class="v1-menu">
-                <button class="secondary" type="button" id="v1-core-batch" data-menu-toggle aria-controls="v1-core-batch-menu" aria-haspopup="menu" aria-expanded="false">批量操作</button>
-                <div id="v1-core-batch-menu" class="v1-menu-panel" role="menu" hidden>
-                  <button type="button" role="menuitem" data-core-batch="refresh">刷新状态</button>
-                  <button type="button" role="menuitem" data-core-batch="copy">复制所选程序路径</button>
-                  <button type="button" role="menuitem" data-core-batch="clear">清除选择</button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="v1-table-wrap">
-            <table class="v1-table v1-core-table">
-              <thead>
-                <tr>
-                  <th scope="col"><label class="v1-check"><input type="checkbox" id="v1-core-check-all" aria-label="选择当前列表中的内核"></label></th>
-                  <th scope="col">内核名称</th>
-                  <th scope="col">版本</th>
-                  <th scope="col">运行状态</th>
-                  <th scope="col">节点数</th>
-                  <th scope="col">今日流量</th>
-                  <th scope="col">监听端口（TCP / UDP）</th>
-                  <th scope="col">自动启动</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody id="v1-core-rows"></tbody>
-            </table>
-          </div>
-          <p class="field-hint">已安装但未由本后台托管的程序只出现在「全部」。流量仅包含有可用计数器的独立发布实例。</p>
-        </section>
-        </div>
-        <div class="v1-cores-side">
-          <div id="v1-core-traffic" class="v1-metrics"></div>
-          <aside class="card v1-core-detail" id="v1-core-detail" aria-label="内核详情"></aside>
-        </div>
-      </div>
-      <p class="v1-core-tip"><strong>提示</strong>独立发布的内核分别使用自己的进程、端口和出口。Router 重启后会恢复已启用的内核。</p>
-      </details>
     </section>
     <dialog id="v1-core-wizard" class="v1-dialog" aria-labelledby="v1-core-wizard-title">
       <form method="dialog">
@@ -715,16 +716,17 @@
       </dialog>
       <div class="v1-certificate-layout">
         <div class="v1-stack">
-          <div id="v1-cert-metrics" class="v1-metrics"></div>
+          <div id="v1-cert-metrics" class="v1-metrics" role="group" aria-label="按统计项筛选列表">
+            <div class="v1-metric" data-cert-filter="certificates" role="button" tabindex="0" aria-pressed="true" aria-label="全部证书，筛选列表"><span class="icon-box blue" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg></span><div><span>全部证书</span><strong>—</strong></div></div>
+            <div class="v1-metric" data-cert-filter="domains" role="button" tabindex="0" aria-pressed="false" aria-label="已绑定域名，筛选列表"><span class="icon-box blue" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="12" r="10"/></svg></span><div><span>已绑定域名</span><strong>—</strong></div></div>
+            <div class="v1-metric" data-cert-filter="valid" role="button" tabindex="0" aria-pressed="false" aria-label="有效证书，筛选列表"><span class="icon-box cyan" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></span><div><span>有效证书</span><strong>—</strong></div></div>
+            <div class="v1-metric" data-cert-filter="expiring" role="button" tabindex="0" aria-pressed="false" aria-label="即将到期，筛选列表"><span class="icon-box violet" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span><div><span>即将到期</span><strong>—</strong></div></div>
+            <div class="v1-metric" data-cert-filter="renew" role="button" tabindex="0" aria-pressed="false" aria-label="自动续签，筛选列表"><span class="icon-box violet" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></span><div><span>自动续签</span><strong>—</strong></div></div>
+            <div class="v1-metric" data-cert-filter="dns" role="button" tabindex="0" aria-pressed="false" aria-label="DNS 解析，筛选列表"><span class="icon-box blue" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/></svg></span><div><span>DNS 解析</span><strong>—</strong></div></div>
+          </div>
           <div class="v1-cert-toolbar">
-            <div class="v1-cert-pills" role="group" aria-label="筛选域名">
-              <button type="button" data-cert-filter="all" aria-pressed="true">全部域名</button>
-              <button type="button" data-cert-filter="valid" aria-pressed="false">有效证书</button>
-              <button type="button" data-cert-filter="expiring" aria-pressed="false">即将到期</button>
-              <button type="button" data-cert-filter="renew" aria-pressed="false">自动续签</button>
-            </div>
             <div class="v1-cert-toolbar-actions">
-              <label class="sr-only" for="v1-cert-search">搜索域名</label><input id="v1-cert-search" type="search" placeholder="搜索域名…">
+              <label class="sr-only" for="v1-cert-search">搜索域名或地址</label><input id="v1-cert-search" type="search" placeholder="搜索域名或地址…">
               <button type="button" class="primary" id="v1-bind-domain-open"><span aria-hidden="true"><svg class="v1-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span> 绑定域名</button>
               <button type="button" class="primary" id="acme-open"><span aria-hidden="true"><svg class="v1-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="M9 12h6" /><path d="M12 9v6" /></svg></span> 申请证书</button>
               <button type="button" class="secondary" id="v1-import-cert-open">导入证书</button>
@@ -739,12 +741,8 @@
               </details>
             </div>
           </div>
-          <section class="card" id="v1-ip-certificates" hidden aria-labelledby="v1-ip-certificates-title">
-            <div class="v1-panel-head"><h2 id="v1-ip-certificates-title">公网 IP 证书</h2></div>
-            <dl id="v1-ip-certificate-records" class="v1-definitions"></dl>
-          </section>
-          <section class="card v1-cert-list" aria-label="域名列表">
-            <div class="v1-table-wrap"><table class="v1-table"><thead><tr><th scope="col">选择</th><th scope="col">域名</th><th scope="col">记录类型</th><th scope="col">解析状态</th><th scope="col">验证方式</th><th scope="col">证书状态</th><th scope="col">剩余有效期</th><th scope="col">域名关联服务</th><th scope="col">自动续签</th></tr></thead><tbody id="v1-cert-rows"></tbody></table></div>
+          <section class="card v1-cert-list" aria-label="证书列表">
+            <div class="v1-table-wrap"><table class="v1-table"><thead><tr><th scope="col">选择</th><th scope="col">域名 / 地址</th><th scope="col">记录类型</th><th scope="col">解析状态</th><th scope="col">验证方式</th><th scope="col">证书状态</th><th scope="col">剩余有效期</th><th scope="col">域名关联服务</th><th scope="col">自动续签</th></tr></thead><tbody id="v1-cert-rows"></tbody></table></div>
             <div class="v1-cert-list-footer" id="v1-cert-count" role="status"></div>
           </section>
           <div class="v1-cert-lower">

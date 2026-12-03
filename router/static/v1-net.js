@@ -444,7 +444,7 @@
     const nodeForm = element('form', null, 'v1-net-form');
     const upstream = element('select');
     upstream.name = 'upstream_ref';
-    const direct = element('option', '本地直连');
+    const direct = element('option', '不关联上游（本地直连出口）');
     direct.value = '';
     upstream.append(direct);
     (data.upstreams || []).forEach(item => {
@@ -712,7 +712,7 @@
       } catch (error) { showError(status, error); }
     });
     const rows = table(
-      ['设备', '平台', '状态', '身份', '地址', '地址证据', '出口', '出口证据', 'DNS', '最近在线', 'WireGuard', ''],
+      ['设备', '平台', '状态', '身份', '地址', '地址证据', '出口 IP / 地区', '出口证据', 'DNS', '最近在线', 'WireGuard', ''],
       (data.devices || []).map(device => {
         const revoke = element('button', '撤销', 'secondary');
         revoke.type = 'button';

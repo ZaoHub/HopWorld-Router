@@ -2,7 +2,7 @@
   const byId = id => document.getElementById(id);
   const pages = {
     overview: ['首页', '运行概览'],
-    cores: ['内核管理', '浏览网络运行组件，管理代理内核的安装、配置与运行'],
+    cores: ['内核管理', '管理代理内核的安装、配置、运行与日志'],
     nodes: ['节点管理', '管理本地发布节点、订阅导入节点与统一域名映射',
       [['导入节点', 'manual-open'], ['添加订阅', 'add-source-open'], ['+ 新建节点', 'publish-core-open']]],
     subscriptions: ['订阅管理', '管理远程订阅源、自动获取、更新并导入代理节点', [['全部更新', 'batch-update'], ['测试全部节点', 'batch-probe'], ['添加订阅', 'add-source-open']]],
@@ -1894,7 +1894,7 @@
   }
   const certificateDNS = new Map();
   let certificatePanel = 'basic';
-  let certificateFilter = 'all';
+  let certificateFilter = 'certificates';
   let certificateDomain = '';
   let selectedCertificate = '';
   let visibleCertificates = [];
@@ -1907,7 +1907,7 @@
     const selected = !!selectedCertificate;
     const hasCertificate = certificateDomain === acme.domain && acme.download_available;
     const available = {renew: acme.automatic && hasCertificate, verify: !!certificateDomain, download: hasCertificate};
-    byId('v1-cert-selection').textContent = `已选 ${Number(selected)} 个域名`;
+    byId('v1-cert-selection').textContent = !selected ? '已选 0 个域名' : certificateDomain ? '已选 1 个域名' : '已选 1 项';
     byId('v1-cert-count').textContent = `共 ${visibleCertificates.length} 条记录${selected ? ' · 已选 1 项' : ''}`;
     for (const action of certActions) {
       byId(`v1-cert-${action}`).disabled = !!certificateBusy || !available[action];
@@ -1927,53 +1927,18 @@
     const management = overview.management_ip_certificate;
     const managementValid = management?.days_left > 0;
     const subscription = overview.public_subscription;
-    const ipRecords = Object.entries(overview.ip_certificates || {}).map(([family, cert]) => {
-      return [family === 'ipv6' ? '公网 IPv6' : '公网 IPv4', [
-        cert.address, cert.challenge === 'tls-alpn' ? 'TLS-ALPN-01' : 'HTTP-01',
-        cert.expires > now ? `有效至 ${formatWhen(cert.expires)}` : '已到期',
-        cert.expiry_alert === 'critical' && '严重告警：48 小时内到期',
-        cert.enabled ? '自动续签' : '自动续签已关闭',
-        cert.last_check && `最近检查 ${formatWhen(cert.last_check)}`,
-        cert.next_check && `下次检查 ${formatWhen(cert.next_check)}`,
-        cert.deployment_status === 'issued' && '证书已签发',
-        !!subscription?.base && subscription.domain === cert.address && '已绑定公网订阅',
-        cert.error,
-      ].filter(Boolean).join(' · ')];
-    });
-    if (management?.host) {
-      ipRecords.unshift(['公网管理 IP 证书', [
-        management.host,
-        managementValid ? `有效至 ${formatWhen(now + management.days_left * 86400)}`
-          : Number.isFinite(management.days_left) ? '已到期' : '',
-        '由系统 Certbot 管理',
-        management.expiry_alert === 'critical' && '严重告警：48 小时内到期',
-        websiteCertificateStates[management.website_deployment],
-        managementValid && subscription?.base && subscription.domain === management.host && '已绑定公网订阅',
-        management.error,
-      ].filter(Boolean).join(' · ')]);
-    }
-    byId('v1-ip-certificates').hidden = !ipRecords.length;
-    definitions('v1-ip-certificate-records', ipRecords);
     const local = overview.local_node || {};
     const acme = overview.acme || {};
     const rows = new Map();
+    const boundHosts = new Set();
     for (const binding of overview.bound_domains || []) {
+      boundHosts.add(binding.host);
       const families = rows.get(binding.host) || new Set();
       for (const record of binding.family === 'dual' ? ['A', 'AAAA'] : [binding.family === 'ipv6' ? 'AAAA' : 'A']) families.add(record);
       rows.set(binding.host, families);
     }
     if (acme.domain && !rows.has(acme.domain)) rows.set(acme.domain, new Set());
     const activeDomain = acme.domain || '';
-    const matches = (host, filter) => filter === 'all' || host === activeDomain && (
-      filter === 'valid' && acme.certificate_valid || filter === 'expiring' && acme.certificate_valid && acme.days_left <= 14 ||
-      filter === 'renew' && acme.automatic);
-    const query = byId('v1-cert-search').value.trim().toLowerCase();
-    visibleCertificates = [...rows.keys()].filter(host => host.toLowerCase().includes(query) && matches(host, certificateFilter));
-    if (!visibleCertificates.includes(selectedCertificate)) selectedCertificate = '';
-    const domain = selectedCertificate || (rows.has(activeDomain) ? activeDomain : rows.keys().next().value) || '';
-    const hasDomain = !!domain;
-    const dns = certificateDNS.get(domain);
-    certificateDomain = hasDomain ? domain : '';
     const domainKey = value => (value || '').toLowerCase().replace(/\.$/, '');
     const servicesFor = host => {
       const services = new Set(publicPortRows.filter(row => host && domainKey(row.address) === domainKey(host))
@@ -1981,109 +1946,244 @@
       if (host && subscription?.base && domainKey(subscription.domain) === domainKey(host)) services.add('公网 HTTPS 订阅');
       return [...services].join('、') || '无关联服务';
     };
-    const linkedServices = servicesFor(domain);
-    const matched = hasDomain && acme.domain?.toLowerCase() === domain.toLowerCase();
-    const valid = matched && acme.certificate_valid;
-    const expiring = valid && acme.days_left <= 14;
-    const renew = matched && acme.automatic;
-    const certState = valid ? (acme.expiry_alert === 'critical' ? '严重告警 · 48 小时内到期' : acme.error ? '有效 · 续签异常' : '有效') : matched && acme.state === 'expired' ? '已到期' :
-      matched && acme.error ? '签发异常' : matched && acme.enabled ? '待签发' : '未签发';
-    const manual = acme.source === 'manual';
-    const certService = !matched ? dash : manual ? '手动导入' : 'Let’s Encrypt';
-    const method = !matched || manual ? dash : acme.challenge_effective || ({dns:'DNS-01', http:'HTTP-01', 'tls-alpn':'TLS-ALPN-01', auto:'自动'}[acme.challenge]) || dash;
-    const remaining = matched && Number.isFinite(acme.days_left) ? `${acme.days_left} 天` : dash;
     const recordTypes = host => [...(rows.get(host) || [])].sort().join(' / ') || dash;
-    const records = recordTypes(domain);
     const dnsLabel = result => ({ok: '已验证', mismatch: '记录不匹配', error: '查询失败'}[result?.status] || '待验证');
-    const resolved = dnsLabel(dns);
-    metrics('v1-cert-metrics', [
-      ['已绑定域名', new Set((overview.bound_domains || []).map(binding => binding.host)).size, 'circle-dot'],
-      ['有效证书', Number(!!acme.certificate_valid) + Number(!!managementValid), 'shield', 'cyan'],
-      ['即将到期', Number(!!acme.certificate_valid && acme.days_left <= 14)
-        + Number(!!managementValid && management.days_left <= 2), 'triangle-alert', 'violet'],
-      ['自动续签', Number(!!acme.automatic), 'refresh-cw', 'violet'],
-      ['DNS 解析', resolved === '已验证' ? records : dash, 'blocks'],
-    ]);
-    byId('v1-cert-domain').textContent = hasDomain ? domain : '域名详情';
-    const status = byId('v1-cert-badge');
-    status.textContent = hasDomain ? certState : '未配置';
-    status.dataset.state = expiring ? 'stopped' : valid ? 'running' : '';
-    const detailPanels = {
-      basic: [['证书来源', certService], ['验证方式', method], ['证书状态', certState],
-        ['剩余有效期', remaining], ['自动续签', renew ? '已开启' : '未开启'],
-        ['公网域名', hasDomain ? domain : dash], ['域名关联服务', linkedServices], ['DNS 解析', hasDomain ? resolved : dash]],
-      dns: [['DNS 解析', hasDomain ? resolved : dash], ['记录类型', records],
-        ['IPv4', dns?.resolved_ipv4?.join('、') || dash], ['IPv6', dns?.resolved_ipv6?.join('、') || dash]],
-      acme: [['证书来源', certService], ['验证方式', method], ['申请状态', certState],
-        ['续签阈值', renew && Number.isFinite(acme.renew_days) ? `剩余 ${acme.renew_days} 天时` : dash],
-        ['下次检查', matched && acme.next_check ? formatWhen(acme.next_check) : dash],
-        ['最近错误', matched && acme.error ? acme.error : dash]],
-      certificate: [['证书域名', matched ? acme.domain : dash], ['证书状态', certState], ['剩余有效期', remaining],
-        ['自动续签', renew ? '已开启' : '未开启'],
-        ['网站部署', matched ? websiteCertificateStates[acme.website_deployment] || '未确认' : dash]],
-    };
-    definitions('v1-cert-details', detailPanels[certificatePanel]);
-    definitions('v1-cert-integrations', [['证书来源', certService], ['验证方式', method],
-      ['固定域名自动 DNS', local.ddns_enabled ? '已开启' : '未开启']]);
-    const history = matched ? acme.history || [] : [];
-    const diagnostic = byId('v1-cert-diagnostic');
-    diagnostic.textContent = certificateBusy || (matched && acme.error) || (!history.length && dns?.detail) ||
-      (hasDomain ? '暂无操作日志' : management?.host ? '公网管理 IP 证书的续签日志由系统 Certbot 记录。' : '请先配置公网域名。');
-    diagnostic.hidden = !certificateBusy && !(matched && acme.error) && !!history.length;
-    byId('v1-cert-history').replaceChildren(...history.map(entry => {
-      const item = element('li');
-      const timestamp = new Date(entry.timestamp * 1000);
-      const when = element('time', timestamp.toLocaleString());
-      when.dateTime = timestamp.toISOString();
-      item.append(when, element('span', `${entry.action} · ${entry.detail}`));
-      return item;
-    }));
-    const filterLabels = {all: '全部域名', valid: '有效证书', expiring: '即将到期', renew: '自动续签'};
-    for (const item of document.querySelectorAll('[data-cert-filter]')) {
-      const key = item.dataset.certFilter;
-      item.textContent = `${filterLabels[key]} (${[...rows.keys()].filter(host => matches(host, key)).length})`;
-      item.setAttribute('aria-pressed', String(key === certificateFilter));
+    const columns = (recordType, dnsStatus, dnsOk, method, state, tone, lease, services, renewLabel, renew) => [
+      [recordType, true, ''],
+      [dnsStatus, true, dnsOk ? 'running' : ''],
+      [method, true, ''],
+      [state, true, tone],
+      [lease, false, ''],
+      [services, true, ''],
+      [renewLabel, true, renew ? 'running' : ''],
+    ];
+    const items = [];
+    for (const host of rows.keys()) {
+      const matched = host === activeDomain;
+      const manual = matched && acme.source === 'manual';
+      const valid = matched && !!acme.certificate_valid;
+      const expiring = valid && acme.days_left <= 14;
+      const renew = matched && !!acme.automatic;
+      const dnsStatus = dnsLabel(certificateDNS.get(host));
+      const state = !matched ? '未签发' : valid ? (acme.error ? '有效 · 续签异常' : '有效') :
+        acme.state === 'expired' ? '已到期' : acme.error ? '签发异常' : acme.enabled ? '待签发' : '未启用';
+      const method = !matched || manual ? dash : acme.challenge_effective || ({dns:'DNS-01', http:'HTTP-01', 'tls-alpn':'TLS-ALPN-01', auto:'自动'}[acme.challenge]) || dash;
+      const lease = matched && Number.isFinite(acme.days_left) ? `${acme.days_left} 天` : dash;
+      const tone = expiring ? 'stopped' : valid ? 'running' : '';
+      const services = servicesFor(host);
+      const renewLabel = renew ? '已开启' : '未开启';
+      const recordType = recordTypes(host);
+      items.push({
+        kind: 'domain', id: host, label: host, bound: boundHosts.has(host), valid, expiring, renew,
+        dnsOk: dnsStatus === '已验证', state, tone, method, lease, services, recordType, dnsStatus, renewLabel,
+        columns: columns(recordType, dnsStatus, dnsStatus === '已验证', method, state, tone, lease, services, renewLabel, renew),
+      });
     }
-    const tableRows = visibleCertificates.map(host => {
+    if (management?.host) {
+      const expiring = managementValid && management.days_left <= 2;
+      const state = managementValid
+        ? (management.expiry_alert === 'critical' ? '严重告警 · 48 小时内到期' : management.error ? '有效 · 续签异常' : '有效')
+        : Number.isFinite(management.days_left) ? '已到期' : '未同步';
+      const tone = expiring ? 'stopped' : managementValid ? 'running' : '';
+      const lease = Number.isFinite(management.days_left) ? `${management.days_left} 天` : dash;
+      const services = servicesFor(management.host);
+      items.push({
+        kind: 'management', id: 'management:' + management.host, label: management.host,
+        bound: false, valid: managementValid, expiring, renew: false, dnsOk: false,
+        state, tone, method: '系统 Certbot', lease, source: '系统 Certbot', renewLabel: '系统托管',
+        services, recordType: '管理 IP', dnsStatus: dash, error: management.error || '',
+        deployment: websiteCertificateStates[management.website_deployment] || '未确认',
+        columns: columns('管理 IP', dash, false, '系统 Certbot', state, tone, lease, services, '系统托管', false),
+      });
+    }
+    for (const [family, cert] of Object.entries(overview.ip_certificates || {})) {
+      const expires = Number(cert.expires) || 0;
+      const valid = expires > now;
+      const dayCount = valid ? (expires - now) / 86400 : 0;
+      const expiring = valid && (cert.expiry_alert === 'critical' || dayCount <= 14);
+      const method = cert.challenge === 'tls-alpn' ? 'TLS-ALPN-01' : 'HTTP-01';
+      const state = valid
+        ? (cert.expiry_alert === 'critical' ? '严重告警 · 48 小时内到期' : cert.error ? '有效 · 续签异常' : '有效')
+        : '已到期';
+      const tone = expiring ? 'stopped' : valid ? 'running' : '';
+      const lease = valid ? `${Math.max(1, Math.round(dayCount))} 天` : dash;
+      const renew = !!cert.enabled;
+      const recordType = family === 'ipv6' ? '公网 IPv6' : '公网 IPv4';
+      const services = servicesFor(cert.address);
+      const renewLabel = renew ? '已开启' : '未开启';
+      items.push({
+        kind: 'ip', id: 'ip:' + family, label: cert.address || recordType,
+        bound: false, valid, expiring, renew, dnsOk: false,
+        state, tone, method, lease, source: 'Let’s Encrypt', renewLabel, services, recordType,
+        dnsStatus: dash, error: cert.error || '',
+        lastCheck: cert.last_check ? formatWhen(cert.last_check) : dash,
+        nextCheck: cert.next_check ? formatWhen(cert.next_check) : dash,
+        deployment: cert.deployment_status === 'issued' ? '证书已签发' : '未签发',
+        columns: columns(recordType, dash, false, method, state, tone, lease, services, renewLabel, renew),
+      });
+    }
+    const matches = {
+      certificates: item => item.valid || item.kind !== 'domain',
+      domains: item => item.kind === 'domain' && item.bound,
+      valid: item => item.valid,
+      expiring: item => item.expiring,
+      renew: item => item.renew,
+      dns: item => item.kind === 'domain' && item.dnsOk,
+    };
+    const match = matches[certificateFilter] || matches.certificates;
+    const query = byId('v1-cert-search').value.trim().toLowerCase();
+    const visibleItems = items.filter(item => match(item) && item.label.toLowerCase().includes(query));
+    visibleCertificates = visibleItems.map(item => item.id);
+    if (selectedCertificate && !visibleCertificates.includes(selectedCertificate)) selectedCertificate = '';
+    const selectedItem = items.find(item => item.id === selectedCertificate) || null;
+    const fallbackHost = rows.has(activeDomain) ? activeDomain : (rows.keys().next().value || '');
+    const fallbackItem = items.find(item => item.kind === 'domain' && item.id === fallbackHost) || null;
+    const inspected = selectedItem
+      || (fallbackItem && visibleCertificates.includes(fallbackItem.id) ? fallbackItem : null)
+      || visibleItems[0]
+      || (!visibleItems.length ? fallbackItem : null)
+      || null;
+    const metricHost = inspected?.kind === 'domain' ? inspected.label : fallbackHost;
+    const metricDns = dnsLabel(certificateDNS.get(metricHost));
+    const metricRecords = recordTypes(metricHost);
+    const count = key => items.filter(matches[key]).length;
+    const metricKeys = ['certificates', 'domains', 'valid', 'expiring', 'renew', 'dns'];
+    const metricValues = [count('certificates'), count('domains'), count('valid'), count('expiring'), count('renew'),
+      metricDns === '已验证' ? metricRecords : dash];
+    metrics('v1-cert-metrics', [
+      ['全部证书', metricValues[0], 'layers'],
+      ['已绑定域名', metricValues[1], 'circle-dot'],
+      ['有效证书', metricValues[2], 'shield', 'cyan'],
+      ['即将到期', metricValues[3], 'triangle-alert', 'violet'],
+      ['自动续签', metricValues[4], 'refresh-cw', 'violet'],
+      ['DNS 解析', metricValues[5], 'blocks'],
+    ]);
+    byId('v1-cert-metrics').querySelectorAll('.v1-metric').forEach((card, index) => {
+      const key = metricKeys[index];
+      if (!key) return;
+      card.dataset.certFilter = key;
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-pressed', String(key === certificateFilter));
+      card.setAttribute('aria-label', `${['全部证书', '已绑定域名', '有效证书', '即将到期', '自动续签', 'DNS 解析'][index]} ${metricValues[index] ?? dash}，筛选列表`);
+    });
+    const domain = inspected?.kind === 'domain' ? inspected.label : '';
+    const hasDomain = !!domain;
+    if (inspected && inspected.kind !== 'domain') {
+      certificateDomain = '';
+      byId('v1-cert-domain').textContent = inspected.label;
+      const status = byId('v1-cert-badge');
+      status.textContent = inspected.state;
+      status.dataset.state = inspected.tone;
+      const addressLabel = inspected.kind === 'management' ? '管理地址' : '公网地址';
+      definitions('v1-cert-details', {
+        basic: [['证书来源', inspected.source], ['验证方式', inspected.method], ['证书状态', inspected.state],
+          ['剩余有效期', inspected.lease], ['自动续签', inspected.renewLabel],
+          [addressLabel, inspected.label], ['类型', inspected.recordType], ['关联服务', inspected.services]],
+        dns: [['DNS 解析', '公网 IP 证书按地址签发'], ['地址', inspected.label], ['类型', inspected.recordType]],
+        acme: [['证书来源', inspected.source], ['验证方式', inspected.method], ['申请状态', inspected.state],
+          ['最近检查', inspected.lastCheck || dash], ['下次检查', inspected.nextCheck || dash],
+          ['最近错误', inspected.error || dash]],
+        certificate: [['证书地址', inspected.label], ['证书状态', inspected.state], ['剩余有效期', inspected.lease],
+          ['自动续签', inspected.renewLabel], ['部署状态', inspected.deployment || dash]],
+      }[certificatePanel]);
+      definitions('v1-cert-integrations', [['证书来源', inspected.source], ['验证方式', inspected.method],
+        ['固定域名自动 DNS', local.ddns_enabled ? '已开启' : '未开启']]);
+      const diagnostic = byId('v1-cert-diagnostic');
+      diagnostic.textContent = certificateBusy || inspected.error
+        || (inspected.kind === 'management' ? '公网管理 IP 证书的续签日志由系统 Certbot 记录。' : '暂无操作日志');
+      diagnostic.hidden = !certificateBusy && !inspected.error;
+      byId('v1-cert-history').replaceChildren();
+    } else {
+      certificateDomain = hasDomain ? domain : '';
+      const dns = certificateDNS.get(domain);
+      const linkedServices = servicesFor(domain);
+      const matched = hasDomain && acme.domain?.toLowerCase() === domain.toLowerCase();
+      const valid = matched && acme.certificate_valid;
+      const expiring = valid && acme.days_left <= 14;
+      const renew = matched && acme.automatic;
+      const certState = valid ? (acme.expiry_alert === 'critical' ? '严重告警 · 48 小时内到期' : acme.error ? '有效 · 续签异常' : '有效') : matched && acme.state === 'expired' ? '已到期' :
+        matched && acme.error ? '签发异常' : matched && acme.enabled ? '待签发' : '未签发';
+      const manual = acme.source === 'manual';
+      const certService = !matched ? dash : manual ? '手动导入' : 'Let’s Encrypt';
+      const method = !matched || manual ? dash : acme.challenge_effective || ({dns:'DNS-01', http:'HTTP-01', 'tls-alpn':'TLS-ALPN-01', auto:'自动'}[acme.challenge]) || dash;
+      const remaining = matched && Number.isFinite(acme.days_left) ? `${acme.days_left} 天` : dash;
+      const records = recordTypes(domain);
+      const resolved = dnsLabel(dns);
+      byId('v1-cert-domain').textContent = hasDomain ? domain : '域名详情';
+      const status = byId('v1-cert-badge');
+      status.textContent = hasDomain ? certState : '未配置';
+      status.dataset.state = expiring ? 'stopped' : valid ? 'running' : '';
+      definitions('v1-cert-details', {
+        basic: [['证书来源', certService], ['验证方式', method], ['证书状态', certState],
+          ['剩余有效期', remaining], ['自动续签', renew ? '已开启' : '未开启'],
+          ['公网域名', hasDomain ? domain : dash], ['域名关联服务', linkedServices], ['DNS 解析', hasDomain ? resolved : dash]],
+        dns: [['DNS 解析', hasDomain ? resolved : dash], ['记录类型', records],
+          ['IPv4', dns?.resolved_ipv4?.join('、') || dash], ['IPv6', dns?.resolved_ipv6?.join('、') || dash]],
+        acme: [['证书来源', certService], ['验证方式', method], ['申请状态', certState],
+          ['续签阈值', renew && Number.isFinite(acme.renew_days) ? `剩余 ${acme.renew_days} 天时` : dash],
+          ['下次检查', matched && acme.next_check ? formatWhen(acme.next_check) : dash],
+          ['最近错误', matched && acme.error ? acme.error : dash]],
+        certificate: [['证书域名', matched ? acme.domain : dash], ['证书状态', certState], ['剩余有效期', remaining],
+          ['自动续签', renew ? '已开启' : '未开启'],
+          ['网站部署', matched ? websiteCertificateStates[acme.website_deployment] || '未确认' : dash]],
+      }[certificatePanel]);
+      definitions('v1-cert-integrations', [['证书来源', certService], ['验证方式', method],
+        ['固定域名自动 DNS', local.ddns_enabled ? '已开启' : '未开启']]);
+      const history = matched ? acme.history || [] : [];
+      const diagnostic = byId('v1-cert-diagnostic');
+      diagnostic.textContent = certificateBusy || (matched && acme.error) || (!history.length && dns?.detail) ||
+        (hasDomain ? '暂无操作日志' : management?.host ? '公网管理 IP 证书的续签日志由系统 Certbot 记录。' : '请先配置公网域名。');
+      diagnostic.hidden = !certificateBusy && !(matched && acme.error) && !!history.length;
+      byId('v1-cert-history').replaceChildren(...history.map(entry => {
+        const item = element('li');
+        const timestamp = new Date(entry.timestamp * 1000);
+        const when = element('time', timestamp.toLocaleString());
+        when.dateTime = timestamp.toISOString();
+        item.append(when, element('span', `${entry.action} · ${entry.detail}`));
+        return item;
+      }));
+    }
+    const tableRows = visibleItems.map(item => {
+      const host = item.label;
       const row = element('tr');
-      row.classList.toggle('v1-cert-current', selectedCertificate === host);
+      row.classList.toggle('v1-cert-current', selectedCertificate === item.id);
       const selectCell = element('td');
       const checkbox = element('input');
       checkbox.type = 'checkbox';
-      checkbox.id = 'v1-cert-select-' + host;
-      checkbox.checked = selectedCertificate === host;
+      checkbox.id = 'v1-cert-select-' + item.id;
+      checkbox.checked = selectedCertificate === item.id;
       checkbox.setAttribute('aria-label', `选择 ${host}`);
       checkbox.addEventListener('change', () => {
-        selectedCertificate = checkbox.checked ? host : '';
+        selectedCertificate = checkbox.checked ? item.id : '';
         renderCertificates();
         byId(checkbox.id)?.focus();
       });
       selectCell.append(checkbox);
       const domainCell = element('th', host);
       domainCell.scope = 'row';
-      const hasCert = host === activeDomain;
-      const lease = hasCert && Number.isFinite(acme.days_left) ? `${acme.days_left} 天` : dash;
-      const currentMethod = hasCert && !manual ? acme.challenge_effective || dash : dash;
-      const state = !hasCert ? '未签发' : acme.certificate_valid ? (acme.error ? '有效 · 续签异常' : '有效') :
-        acme.state === 'expired' ? '已到期' : acme.error ? '签发异常' : acme.enabled ? '待签发' : '未启用';
-      const values = [recordTypes(host), dnsLabel(certificateDNS.get(host)), currentMethod, state, lease, servicesFor(host),
-        hasCert && acme.automatic ? '已开启' : '未开启'];
-      row.append(selectCell, domainCell, ...values.map((value, index) => {
+      row.append(selectCell, domainCell, ...item.columns.map(([text, tag, tone]) => {
         const cell = element('td');
-        if ([0, 1, 2, 3, 5, 6].includes(index)) {
-          const tag = element('span', value, 'v1-status');
-          if ((index === 1 && certificateDNS.get(host)?.status === 'ok') ||
-              (index === 3 && hasCert && acme.certificate_valid) || (index === 6 && hasCert && acme.automatic)) tag.dataset.state = 'running';
-          if (index === 3 && hasCert && acme.certificate_valid && acme.days_left <= 14) tag.dataset.state = 'stopped';
-          cell.append(tag);
-        } else cell.textContent = value;
+        if (tag) {
+          const mark = element('span', text, 'v1-status');
+          if (tone) mark.dataset.state = tone;
+          cell.append(mark);
+        } else cell.textContent = text;
         return cell;
       }));
       return row;
     });
     if (!tableRows.length) {
       const row = element('tr');
-      const empty = element('td', hasDomain ? '没有匹配的域名' : '尚未配置公网域名');
+      const emptyCopy = {
+        certificates: '暂无证书',
+        domains: '尚未绑定域名',
+        valid: '暂无有效证书',
+        expiring: '暂无即将到期的证书',
+        renew: '暂无开启自动续签的证书',
+        dns: '暂无已验证的 DNS 解析',
+      };
+      const empty = element('td', query ? '没有匹配的记录' : emptyCopy[certificateFilter] || '没有匹配的记录');
       empty.className = 'v1-cert-empty';
       empty.colSpan = 9;
       row.append(empty);
@@ -2099,12 +2199,26 @@
       renderCertificates();
     });
   }
-  for (const button of document.querySelectorAll('[data-cert-filter]')) {
-    button.addEventListener('click', () => {
-      certificateFilter = button.dataset.certFilter;
-      renderCertificates();
-    });
+  const certMetrics = byId('v1-cert-metrics');
+  function chooseCertificateFilter(key) {
+    if (!key) return;
+    const restore = certMetrics.contains(document.activeElement);
+    certificateFilter = key;
+    renderCertificates();
+    if (restore) certMetrics.querySelector(`[data-cert-filter="${key}"]`)?.focus();
   }
+  certMetrics.addEventListener('click', event => {
+    const card = event.target.closest('[data-cert-filter]');
+    if (!card || !certMetrics.contains(card)) return;
+    chooseCertificateFilter(card.dataset.certFilter);
+  });
+  certMetrics.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const card = event.target.closest('[data-cert-filter]');
+    if (!card || event.target !== card) return;
+    event.preventDefault();
+    chooseCertificateFilter(card.dataset.certFilter);
+  });
   byId('v1-cert-show-diagnostics').addEventListener('click', () => {
     byId('v1-cert-diagnostics').focus({preventScroll: true});
     byId('v1-cert-diagnostics').scrollIntoView({block: 'nearest'});
@@ -2143,7 +2257,8 @@
     certBatch.querySelector(`[data-cert-batch="${action}"]`).addEventListener('click', () => {
       certBatch.open = false;
       certBatch.querySelector('summary').focus();
-      void runCertificateAction(action, selectedCertificate);
+      const target = selectedCertificate.startsWith('ip:') || selectedCertificate.startsWith('management:') ? '' : selectedCertificate;
+      void runCertificateAction(action, target);
     });
   }
   document.addEventListener('click', event => {
@@ -3453,7 +3568,7 @@
       Object.hasOwn(statuses, core.status) && Object.hasOwn(statuses, previous.get(core.id)) &&
       previous.get(core.id) !== core.status
     ).map(core => core.id));
-    renderCores(page === 'cores' && byId('v1-component-legacy')?.open ? changed : undefined);
+    renderCores(page === 'cores' && byId('v1-component-ops') && !byId('v1-component-ops').hidden ? changed : undefined);
     renderSettingsLogCores();
     renderPublicLogs();
     byId('v1-cores-overview').replaceChildren(...cores.map(core => {
@@ -4093,9 +4208,6 @@
     if (Number.isInteger(node.port)) return node.port;
     if (node.protocol === 'hysteria2' || node.protocol === 'hy2') return local.quic?.hy2_port || dash;
     if (node.protocol === 'tuic') return local.quic?.tuic_port || dash;
-    if (node.core_id && node.publication_state) {
-      return [publicationStates[node.publication_state], node.publication_state === 'saved' ? 'stopped' : 'running'];
-    }
     return local.port || dash;
   }
   function nodeUpstream(node) {
@@ -4105,6 +4217,9 @@
   }
   function nodeState(node) {
     if (node.enabled === false) return ['已停用', 'stopped'];
+    if (node.core_id && node.publication_state) {
+      return [publicationStates[node.publication_state], node.publication_state === 'saved' ? 'stopped' : 'running'];
+    }
     if (node.core_id || (node.local && overview?.local_node?.running)) return ['运行中', 'running'];
     if (node.local) return ['未运行', 'stopped'];
     return ['已启用', 'running'];
@@ -4681,7 +4796,6 @@
     if (compactNav.matches && event.target.closest('a')) {
       setMenu(false);
       menuToggle.focus({preventScroll: true});
-
     }
   });
   navigation.addEventListener('keydown', event => {
@@ -4727,6 +4841,16 @@
     const [title, subtitle, actions = []] = pages[page];
     document.title = title + ' · ' + consoleName + ' V1';
     byId('v1-title').textContent = title;
+    const headingBack = byId('v1-heading-back');
+    const coreSection = requested.startsWith('cores/') ? requested.split('/')[1] : '';
+    headingBack.hidden = !coreSection;
+    if (coreSection && coreSection !== 'catalog') {
+      headingBack.href = '#cores/catalog';
+      headingBack.setAttribute('aria-label', '返回组件目录');
+    } else {
+      headingBack.href = '#cores';
+      headingBack.setAttribute('aria-label', '返回内核管理');
+    }
     byId('v1-menu-label').textContent = title;
     setMenu(false);
     byId('v1-subtitle').textContent = subtitle;

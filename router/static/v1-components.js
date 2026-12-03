@@ -86,13 +86,18 @@
     serviceStates.set(id, state);
     const el = node('article', null, 'card v1-component-card');
     const header = node('div', null, 'v1-core-head');
-    const mark = node('span', /^K\d$/.test(id) ? id : item.display_name_en.slice(0, 2).toUpperCase(), 'v1-component-mark');
+    const logos = {K1: 'sing', K2: 'xray', K3: 'meta', K4: 'hysteria', K5: 'ss', K6: 'tuic'};
+    const mark = node('span', /^K\d$/.test(id) ? id : item.display_name_en.slice(0, 2).toUpperCase(),
+      'v1-component-mark v1-core-logo' + (logos[id] ? ' ' + logos[id] : ''));
     mark.setAttribute('aria-hidden', 'true');
     const heading = node('div');
     const name = node('h2');
     name.append(link(title(item), '#cores/' + id, 'v1-component-heading-link'));
-    heading.append(name, node('p', [id, categories[item.category]].join(' · '), 'field-hint'));
-    header.append(mark, heading);
+    heading.append(name, node('p', categories[item.category] || id, 'field-hint'));
+    const status = node('span', states[state] || '待检测', 'v1-status');
+    const tone = {running: 'running', stopped: 'stopped', degraded: 'stopped', failed: 'stopped', not_installed: 'not_installed'}[state];
+    if (tone) status.dataset.state = tone;
+    header.append(mark, heading, status);
     const toolbar = node('div', null, 'v1-component-actions');
     toolbar.append(link('了解详情', '#cores/' + id, 'v1-component-link'));
     if (id === 'K7') {
@@ -104,14 +109,12 @@
     } else {
       toolbar.append(button('安装', () => confirmJob(item, 'install'), busy(id) || !item.requirements?.install_allowed));
     }
-    const status = node('span', states[state]);
     if (Object.hasOwn(states, previous) && Object.hasOwn(states, state) &&
         previous !== 'unknown' && state !== 'unknown' && previous !== state && !byId('catalog').closest('[hidden]')) {
       window.hopworldTheme?.motion?.flashCoreStatus?.(status, document);
     }
-    const runtimeLine = node('p');
-    runtimeLine.append(adapterStates[item.adapter_status] + ' · ', status, ' · ' + (runtime.installed_version || '版本未读取'));
-    el.append(header, node('p', item.summary_zh), facts(Object.entries(item.technical_summary)), runtimeLine,
+    const runtimeLine = node('p', (adapterStates[item.adapter_status] || '待检测') + ' · ' + (runtime.installed_version || '版本未读取'), 'v1-component-meta');
+    el.append(header, node('p', item.summary_zh, 'v1-component-summary'), facts(Object.entries(item.technical_summary)), runtimeLine,
       node('p', runtime.latest_probe_at == null ? runtime.evidence : `本机探测 · ${date(runtime.latest_probe_at)}`, 'field-hint'));
     if (item.requirements?.reason) el.append(node('p', item.requirements.reason, 'field-hint'));
     if (results.has(id)) el.append(node('p', results.get(id), 'field-hint'));
@@ -132,9 +135,16 @@
       categories = response.categories;
       adapterStates = response.adapter_states;
       const labels = {catalog: '目录组件', installed: '本机已安装', running: '运行中', abnormal: '异常'};
+      const metricIcons = {catalog: ['layers', 'blue'], installed: ['package', 'violet'], running: ['play', 'cyan'], abnormal: ['triangle-alert', 'violet']};
       byId('counts').replaceChildren(...Object.entries(labels).map(([key, label]) => {
-        const metric = node('div', null, 'card v1-metric');
-        metric.append(node('span', label), node('strong', response.counts[key]));
+        const metric = node('div', null, 'v1-metric');
+        const [icon, tone] = metricIcons[key];
+        const mark = node('span', null, 'icon-box ' + tone);
+        mark.setAttribute('aria-hidden', 'true');
+        window.hopworldIcons?.mount(mark, icon, 24);
+        const details = node('div');
+        details.append(node('span', label), node('strong', response.counts[key]));
+        metric.append(mark, details);
         return metric;
       }));
       if (!byId('categories').children.length) {
@@ -469,14 +479,21 @@
   }
 
   function show(id, tab = 0) {
-    const changed = id !== selected;
-    selected = id;
-    byId('catalog').hidden = byId('legacy').hidden = !!id;
-    byId('detail').hidden = !id;
-    if (!id) {
+    const catalogOpen = id === 'catalog';
+    const detailOpen = Boolean(id) && !catalogOpen;
+    const changed = (detailOpen ? id : '') !== selected || catalogOpen !== !byId('catalog').hidden;
+    selected = detailOpen ? id : '';
+    byId('ops').hidden = catalogOpen || detailOpen;
+    byId('catalog').hidden = !catalogOpen;
+    byId('detail').hidden = !detailOpen;
+    if (catalogOpen) {
       ++detailRequest;
       if (changed) byId('query').focus();
       void loadList();
+      return;
+    }
+    if (!detailOpen) {
+      ++detailRequest;
       return;
     }
     if (changed) { logOffset = 0; logSource = logLevel = ''; }
@@ -514,6 +531,7 @@
     catch (error) { byId('job-status').textContent = error.message; }
     finally { byId('job-cancel').disabled = false; }
   });
+  byId('open').addEventListener('click', () => { location.hash = 'cores/catalog'; });
   setOptions(byId('state'), Object.entries(states), '全部状态');
   setOptions(byId('adapter'), [], '全部状态');
   setOptions(byId('platform'), [], '全部平台');

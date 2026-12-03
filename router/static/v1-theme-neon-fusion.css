@@ -608,6 +608,53 @@ html[data-theme="neon-fusion"] .v1-core-detail,
 html[data-theme="neon-fusion"] .v1-node-detail {
   color: var(--v1-text);
 }
+html[data-theme="neon-fusion"] .v1-core-filters button[aria-pressed="true"] {
+  color: var(--v1-text-strong);
+  background: linear-gradient(110deg, rgba(85, 191, 255, 0.45), rgba(168, 103, 255, 0.55), rgba(255, 90, 171, 0.35));
+  border-color: rgba(200, 160, 255, 0.85);
+  box-shadow:
+    0 0 16px rgba(168, 103, 255, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+html[data-theme="neon-fusion"] .v1-core-tip {
+  background: rgba(22, 14, 48, 0.55);
+  border-color: rgba(168, 120, 255, 0.34);
+  color: var(--v1-muted);
+}
+html[data-theme="neon-fusion"] .v1-core-tip strong { color: #C9A4FF; }
+html[data-theme="neon-fusion"] .v1-core-table .v1-icon-btn,
+html[data-theme="neon-fusion"] .v1-config-line .v1-icon-btn {
+  background: rgba(26, 20, 48, 0.72);
+  color: var(--v1-text);
+  border: 1px solid var(--v1-border);
+}
+html[data-theme="neon-fusion"] .v1-switch { background: #3A3148; }
+html[data-theme="neon-fusion"] .v1-switch::after { background: #E8D6FF; }
+html[data-theme="neon-fusion"] .v1-switch[data-on="true"] {
+  background: linear-gradient(90deg, #1F8F68, #3EE6A0);
+}
+html[data-theme="neon-fusion"] .v1-section-mark {
+  background: rgba(168, 103, 255, 0.22);
+  color: #E9DAFF;
+}
+html[data-theme="neon-fusion"] .v1-core-detail h3 { color: var(--v1-text-strong); }
+html[data-theme="neon-fusion"] .v1-meter { background: #2A1D44; }
+html[data-theme="neon-fusion"] .v1-meter > span { background: #3EE6A0; }
+html[data-theme="neon-fusion"] .v1-protocol-chip {
+  background: #2A1D44;
+  color: var(--v1-text);
+}
+html[data-theme="neon-fusion"] .v1-protocol-chip[data-preferred="true"] {
+  background: var(--v1-status-ok-bg);
+  color: var(--v1-status-ok);
+  border-color: rgba(62, 230, 160, 0.45);
+}
+html[data-theme="neon-fusion"] .v1-wizard-list li { background: #1A1430; }
+html[data-theme="neon-fusion"] .v1-wizard-list li.is-focus { border-color: #A867FF; }
+html[data-theme="neon-fusion"] .v1-core-log {
+  background: #120D26;
+  color: var(--v1-text);
+}
 
 /* login (same theme attribute; flow unchanged) */
 html[data-theme="neon-fusion"] .login-shell {
