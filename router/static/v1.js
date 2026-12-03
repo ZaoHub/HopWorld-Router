@@ -5,7 +5,6 @@
     cores: ['内核管理', '浏览网络运行组件，管理代理内核的安装、配置与运行'],
     nodes: ['节点管理', '管理本地发布节点、订阅导入节点与统一域名映射',
       [['导入节点', 'manual-open'], ['添加订阅', 'add-source-open'], ['+ 新建节点', 'publish-core-open']]],
-    'local-node': ['本地网络转节点', '管理本地节点的专用订阅与访问凭证', [['配置本地节点', 'local-node-open']]],
     subscriptions: ['订阅管理', '管理远程订阅源、自动获取、更新并导入代理节点', [['全部更新', 'batch-update'], ['测试全部节点', 'batch-probe'], ['添加订阅', 'add-source-open']]],
     certificates: ['域名与证书', '公网域名、DNS 和 HTTPS 证书'],
     public: ['公网接入', '管理公网订阅、节点端口与 VPS 反向隧道。',
@@ -4682,115 +4681,6 @@
     if (compactNav.matches && event.target.closest('a')) {
       setMenu(false);
       menuToggle.focus({preventScroll: true});
-  const localResetPath = '/api/local-node/reset';
-  const localResetKey = 'hopworld.local-node.reset.request';
-  const localResetPhases = {
-    IDLE: '尚未重置', PREPARE: '正在准备重置', REVOKING: '正在撤销旧凭证',
-    TERMINATING: '正在断开旧连接', APPLYING: '正在应用新凭证', VERIFYING: '正在验证新凭证',
-    PENDING: '正在等待重置', FAILED_LOCKED: '重置未完成，订阅已锁定。修复问题后可重试。',
-    NOT_EXECUTED: '重置未执行，原授权仍有效。', SUCCEEDED: '重置完成',
-  };
-  let localResetData;
-  let localResetBusy = false;
-  let localResetTimer;
-  const resetButton = byId('local-reset-submit');
-  const resetStatus = byId('local-reset-status');
-  const resetInput = byId('local-reset-url');
-  const resetCopy = byId('local-reset-copy');
-
-  function hideLocalResetAddress() {
-    resetInput.value = '';
-    resetCopy.disabled = true;
-    byId('local-reset-address').hidden = true;
-  }
-
-  function renderLocalReset(data, outstanding) {
-    const {name, task} = data;
-    const phase = task.phase;
-    const locked = phase === 'FAILED_LOCKED';
-    const terminal = locked || phase === 'SUCCEEDED' || phase === 'NOT_EXECUTED' || phase === 'IDLE';
-    const known = Object.hasOwn(localResetPhases, phase);
-    const retry = locked || outstanding;
-    const details = [task.operation_id && `任务 ${task.operation_id}`, task.generation != null && `版本 ${task.generation}`].filter(Boolean);
-    const status = outstanding && terminal && !locked ? '上次请求的结果尚未确认，请重试原请求。' : localResetPhases[phase];
-    const evidence = Object.entries(task.instances || {}).map(([instance, result]) =>
-      `${instance}：旧认证拒绝${result.old_auth === 'verified' ? '已验证' : '未确认'}，旧会话终止${result.old_sessions === 'verified' ? '已验证' : '未确认'}`);
-    const committed = task.revocation_committed == null ? '' : task.revocation_committed ? '撤销事务已提交' : '撤销事务未提交';
-    resetStatus.textContent = [status || '无法识别任务状态，请刷新。', task.reason, committed, ...details, ...evidence].filter(Boolean).join(' · ');
-    byId('local-reset-name').textContent = `目标节点：${name}`;
-    resetButton.textContent = retry ? `重试「${name}」的重置` : `重置「${name}」`;
-    resetButton.disabled = !terminal || !known || (locked && !task.operation_id);
-    if (!outstanding && phase === 'SUCCEEDED' && data.eligible !== false && task.eligible !== false && typeof data.url === 'string' && data.url.trim()) {
-      resetInput.value = data.url;
-      byId('local-reset-address').hidden = false;
-      resetCopy.disabled = false;
-    }
-    if (known && !terminal) localResetTimer = setTimeout(() => readLocalReset(), 2000);
-  }
-
-  async function readLocalReset(submit = false) {
-    if (location.hash !== '#local-node' || localResetBusy) return;
-    clearTimeout(localResetTimer);
-    localResetBusy = true;
-    resetButton.disabled = true;
-    byId('local-reset-refresh').disabled = true;
-    hideLocalResetAddress();
-    if (submit || !localResetData) resetStatus.textContent = submit ? '正在提交重置请求…' : '正在读取节点状态…';
-    try {
-      let key = sessionStorage.getItem(localResetKey);
-      let receipt;
-      let rejection = '';
-      let data;
-      if (submit) {
-        if (!key) {
-          key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-          sessionStorage.setItem(localResetKey, key);
-        }
-        const response = await fetch(localResetPath, {method: 'POST', headers: {'Idempotency-Key': key, 'Content-Type': 'application/json'}, body: '{}'});
-        if (response.status === 401) { location.replace('/login' + location.hash); return; }
-        const result = await response.json();
-        if (response.ok) receipt = result.task || result;
-        else rejection = humanizeApiMessage(result.error) || `请求失败 (${response.status})`;
-        if (result.task && result.name) data = result;
-      }
-      if (!data?.task || !data.name) {
-        if (location.hash !== '#local-node') return;
-        const response = await fetch(localResetPath, {cache: 'no-store'});
-        if (response.status === 401) { location.replace('/login' + location.hash); return; }
-        if (!response.ok) throw new Error(`无法读取重置状态 (${response.status})`);
-        data = await response.json();
-      }
-      if (typeof data.name !== 'string' || !data.name.trim() || !data.task?.phase) throw new Error('服务未返回节点名称或任务状态');
-      const task = data.task;
-      const acknowledged = receipt && (!receipt.operation_id || receipt.operation_id === task.operation_id)
-        && (receipt.generation == null || receipt.generation === task.generation);
-      if (key && task.phase !== 'IDLE' && Object.hasOwn(localResetPhases, task.phase)
-          && (acknowledged || key === task.operation_id || (rejection && task.phase === 'FAILED_LOCKED'))) {
-        sessionStorage.removeItem(localResetKey);
-        key = null;
-      }
-      localResetData = data;
-      if (location.hash === '#local-node') renderLocalReset(data, !!key);
-    } catch (error) {
-      resetStatus.textContent = `${error.message}。请刷新状态后重试。`;
-      if (submit && localResetData) {
-        resetButton.textContent = `重试「${localResetData.name}」的请求`;
-        resetButton.disabled = false;
-      }
-    } finally {
-      localResetBusy = false;
-      byId('local-reset-refresh').disabled = false;
-    }
-  }
-  byId('local-reset-refresh').onclick = () => readLocalReset();
-  resetCopy.onclick = () => { if (!resetCopy.disabled && resetInput.value) void copySubscriptionLink(resetInput); };
-  resetButton.onclick = () => {
-    if (resetButton.disabled || location.hash !== '#local-node') return;
-    const {name} = localResetData;
-    openConfirm(resetButton.textContent, `目标节点：${name}。${byId('local-reset-warning').textContent}`, '确认重置', () => {
-      if (!resetButton.disabled && localResetData.name === name) void readLocalReset(true);
-    });
-  };
 
     }
   });
@@ -4804,17 +4694,18 @@
   function route() {
     closeMenus();
     const requested = location.hash.slice(1);
+    if (requested === 'local-node') {
+      history.replaceState(history.state, '', '#public');
+      showPublicTab('subscription');
+    }
     const next = requested.startsWith('cores/') ? 'cores'
-      : requested === 'ikev2-monitor' ? 'public' : Object.hasOwn(pages, requested) ? requested : 'overview';
+      : ['ikev2-monitor', 'local-node'].includes(requested) ? 'public' : Object.hasOwn(pages, requested) ? requested : 'overview';
     if (page !== next && (page === 'overview' || next === 'overview' || page === 'nodes' || next === 'nodes')) hideOverviewSecrets();
     if (page !== next && page === 'public' && relayEditing) setRelayEditing(false);
     if (page !== next) {
       if (page === 'settings') leaveSettingsView();
       for (const dialog of document.querySelectorAll('dialog[open]:not(#first-login-dialog)')) {
         if (dialog.querySelector('form:not([method="dialog"])')) dialog.close();
-    clearTimeout(localResetTimer);
-    if (page === 'local-node') void readLocalReset();
-    else hideLocalResetAddress();
       }
       for (const [key, id] of Object.entries(MODAL_IDS)) {
         const modal = byId(id);

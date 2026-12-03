@@ -33,7 +33,7 @@ assert(!/data-(token|subscription)/.test(modal) && !/token=/.test(modal), 'must 
 const rotate = modal.match(/id="rotate"[^>]*>([\s\S]*?)<\/button>/);
 assert(rotate, 'reset button missing');
 const visible = rotate[1].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, '').trim();
-assert.strictEqual(visible, '重置', `visible label must be 重置, got ${JSON.stringify(visible)}`);
+assert.strictEqual(visible, '重置');
 assert(!rotate[1].includes('重置订阅地址'), 'no long visible label');
 const rotatePath = (icons.match(/"rotate-cw"\s*:\s*"((?:\\.|[^"\\])*)"/) || [])[1];
 assert(rotatePath, 'rotate-cw missing');
@@ -77,8 +77,8 @@ assert(/@media\s*\(max-width:\s*800px\)\s*\{[^}]*#subscription-modal \.mobile-co
   'narrow screens may stack QR and instructions');
 
 assert(app.includes("panel.innerHTML = qr.createSvgTag(3, 2)"), 'QR payload generation must stay unchanged');
-assert(app.includes("await call('/api/rotate', {})") && app.includes('rotatingPublicSubscription'),
-  'reset confirm / re-entry path must stay unchanged');
+assert(app.includes("await call('/api/v1/public-subscription/reset'") && app.includes('if (rotatingPublicSubscription) return'),
+  'reset must use the combined endpoint and prevent duplicate submissions');
 assert(app.includes("copySubscriptionLink($('#subscription'))") || app.includes("id of ['copy', 'copy-modal']"),
   'copy handler should remain');
 

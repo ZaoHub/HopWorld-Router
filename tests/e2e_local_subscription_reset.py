@@ -61,14 +61,16 @@ def main():
                         legacy_singbox_enabled=False, egress_mode='default')
         store.save_local_node_settings(settings)
         old_token = store.token('local_export_token')
+        old_public_token = store.token()
         try:
             xray.apply(settings)
-            result = subscription_reset.full_reset(store, 'isolated-reality-e2e')
+            result = subscription_reset.full_reset(store, 'isolated-reality-e2e', include_public=True)
             assert result['ok'], result
             state = subscription_reset.state(store)
             assert state['instances']['xray-local'] == {'old_auth': 'verified', 'old_sessions': 'verified'}
             assert store.local_export(old_token)[0] == 404
             assert store.local_export(store.token('local_export_token'))[0] == 200
+            assert store.token() != old_public_token
             print('Old stream terminated, old credentials rejected, new credentials forwarded successfully.')
         finally:
             xray.stop()

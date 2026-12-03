@@ -112,6 +112,34 @@ class LocalSubscriptionResetTests(unittest.TestCase):
         self.assertNotIn(self.old_uuid, json.dumps(view))
         self.assertNotIn('revoked', json.dumps(view))
 
+    def test_public_reset_revokes_both_addresses_and_rotates_local_credentials_once(self):
+        headers = {'Idempotency-Key': 'combined-reset'}
+        path = '/api/v1/public-subscription/reset'
+        self.assertEqual(self.fetch(f'/s/{self.global_token}')[0], 200)
+        with self.request(path, {}, headers) as response:
+            result = json.load(response)
+        self.assertTrue(result['ok'])
+        self.assertEqual(self.fetch(f'/s/{self.global_token}')[0], 404)
+        self.assertEqual(self.fetch(f'/s/local/{self.old_local}')[0], 404)
+        new_token = self.store.token()
+        new_uuid = self.store.local_node_settings()['uuid']
+        links = self.exported(f'/s/{new_token}')
+        self.assertIn(self.third_party, links)
+        self.assertNotIn(self.old_uuid, '\n'.join(links))
+        self.assertIn(new_uuid, '\n'.join(links))
+        self.assertNotEqual(new_uuid, self.old_uuid)
+        with self.request(path, {}, headers) as response:
+            self.assertEqual(json.load(response), result)
+        self.assertEqual(self.store.token(), new_token)
+        self.assertEqual(self.store.local_node_settings()['uuid'], new_uuid)
+
+    def test_public_reset_preflight_failure_leaves_both_secrets_valid(self):
+        with patch.object(self.store.singbox, 'running', return_value=True):
+            with self.request('/api/v1/public-subscription/reset', {}, {'Idempotency-Key': 'combined-failed'}) as response:
+                self.assertEqual(json.load(response)['phase'], 'NOT_EXECUTED')
+        self.assertEqual(self.fetch(f'/s/{self.global_token}')[0], 200)
+        self.assertEqual(self.store.local_node_settings()['uuid'], self.old_uuid)
+
     def test_r06_every_historical_token_and_credential_stays_revoked(self):
         tokens = [self.old_local]
         uuids = [self.old_uuid]

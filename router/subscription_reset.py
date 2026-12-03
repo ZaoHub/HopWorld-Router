@@ -1,7 +1,8 @@
 """Full reset of the local network subscription.
 
 Rotates the dedicated export token and the client credentials of the local
-node, restarts the affected cores, and only then marks the reset successful.
+node, plus the public subscription token when requested. Restarts the affected
+cores before marking the reset successful.
 The same Idempotency-Key returns the original task. A crash resumes toward
 the same generation and never reloads revoked credentials.
 """
@@ -89,6 +90,8 @@ def _public(current):
     for key in ('generation', 'operation_id', 'reason'):
         if key in current:
             view[key] = current[key]
+    if current.get('include_public'):
+        view['include_public'] = True
     return view
 
 
@@ -172,7 +175,7 @@ def _probe_snapshot(settings):
     return snap
 
 
-def full_reset(store, idempotency_key):
+def full_reset(store, idempotency_key, *, include_public=False):
     if not isinstance(idempotency_key, str) or not _KEY.fullmatch(idempotency_key):
         raise ValueError('需要有效的 Idempotency-Key')
     if not _mutex.acquire(blocking=False):
@@ -191,12 +194,19 @@ def full_reset(store, idempotency_key):
                 receipt = db.execute('SELECT value FROM settings WHERE key=?',
                                      ('subscription_reset_receipt:' + idempotency_key,)).fetchone()
                 if receipt:
-                    return json.loads(receipt[0])
+                    result = json.loads(receipt[0])
+                    if include_public != result.get('include_public', False):
+                        raise ValueError('请求密钥已用于其他重置操作')
+                    return result
+            if current.get('idempotency_key') == idempotency_key and include_public != current.get('include_public', False):
+                raise ValueError('请求密钥已用于其他重置操作')
             if current.get('phase') == LOCKED or current.get('phase') in IN_PROGRESS:
                 if current.get('phase') == 'PREPARE':
                     _cancel_prepare(store, current, '上次准备中断，原授权仍有效')
                 elif current.get('operation_id'):
-                    return _converge(store, current)
+                    result = _converge(store, current)
+                    if not include_public or current.get('include_public'):
+                        return result
                 else:
                     raise ValueError('重置状态无法确认，订阅已锁定')
             if current.get('idempotency_key') == idempotency_key and current.get('phase') in (SUCCEEDED, NOT_EXECUTED):
@@ -208,6 +218,7 @@ def full_reset(store, idempotency_key):
                 'phase': 'PREPARE', 'operation_id': secrets.token_hex(8),
                 'idempotency_key': idempotency_key, 'generation': generation,
                 'target_generation': generation + 1, 'started': int(time.time()),
+                'include_public': include_public,
                 'revocation_committed': False, 'targets': [local.get('name') or '本地网络节点'],
                 'instances': {'xray-local': {'old_auth': 'unconfirmed', 'old_sessions': 'unconfirmed'}},
             }
@@ -223,6 +234,9 @@ def full_reset(store, idempotency_key):
                     db.execute('BEGIN IMMEDIATE')
                     db.execute('UPDATE settings SET value=? WHERE key=?',
                                (secrets.token_urlsafe(32), 'local_export_token'))
+                    if include_public:
+                        db.execute('UPDATE settings SET value=? WHERE key=?',
+                                   (secrets.token_urlsafe(32), 'token'))
                     save_config(db, store_key('LOCAL_NODE_KEY'), new_local)
                     from router.server import node_id
                     for old, new in zip(before, after):

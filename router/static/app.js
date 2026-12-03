@@ -524,8 +524,8 @@ function fmtTrafficBytes(n) {
   if (v < 1073741824) return `${(v / 1048576).toFixed(2)} MB`;
   return `${(v / 1073741824).toFixed(2)} GB`;
 }
-async function call(path, data, method = 'POST') {
-  const headers = {'Accept':'application/json'};
+async function call(path, data, method = 'POST', extraHeaders = {}) {
+  const headers = {'Accept':'application/json', ...extraHeaders};
   const options = {headers};
   if (data) {
     headers['Content-Type'] = 'application/json';
@@ -1930,16 +1930,26 @@ publicSubscriptionForm.elements.port.addEventListener('input', renderPublicSubsc
 publicSubscriptionDisable.addEventListener('click', () => setPublicSubscription(false));
 $('#public-subscription-copy').addEventListener('click', () => copySubscriptionLink($('#public-subscription-url')));
 let rotatingPublicSubscription = false;
+const publicResetKey = 'hopworld.public-subscription.reset.request';
 async function rotatePublicSubscription() {
   if (rotatingPublicSubscription) return;
   rotatingPublicSubscription = true;
   const buttons = ['public-subscription-rotate', 'rotate'].map(id => $('#' + id)).filter(Boolean);
   for (const button of buttons) button.disabled = true;
   try {
-    await call('/api/rotate', {});
+    let key = sessionStorage.getItem(publicResetKey);
+    if (!key) {
+      key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem(publicResetKey, key);
+    }
+    const result = await call('/api/v1/public-subscription/reset', {}, 'POST', {'Idempotency-Key': key});
+    if (result.phase === 'NOT_EXECUTED') sessionStorage.removeItem(publicResetKey);
+    if (!result.ok || !result.include_public) throw new Error(result.reason || '重置尚未完成，请稍后重试');
     await refresh();
-    note('公网订阅地址已重置，请在客户端更新地址');
+    sessionStorage.removeItem(publicResetKey);
+    note('公网订阅地址和本地节点凭证已重置，请重新导入新订阅');
   } catch (error) {
+    await refresh().catch(() => {});
     note(error.message, {error: true});
   } finally {
     rotatingPublicSubscription = false;
@@ -1949,8 +1959,9 @@ async function rotatePublicSubscription() {
 function confirmRotatePublicSubscription() {
   if (rotatingPublicSubscription) return;
   const proceed = () => { void rotatePublicSubscription(); };
+  const warning = '旧公网订阅地址和本地节点旧凭证将失效，本地节点的现有连接会断开。完成后请重新导入新订阅。';
   if (typeof window.hopworldOpenConfirm === 'function') {
-    window.hopworldOpenConfirm('重置公网订阅地址', warning, '重置地址', proceed);
+    window.hopworldOpenConfirm('重置公网订阅和节点凭证', warning, '确认重置', proceed);
     return;
   }
   if (!confirm(warning)) return;

@@ -3400,7 +3400,10 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     )
                 if sub:
                     return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
-                return self.reply(200, store.subscription(), 'text/plain; charset=utf-8')
+                body = store.subscription()
+                if not hmac.compare_digest(candidate.encode(), store.token().encode()):
+                    return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
+                return self.reply(200, body, 'text/plain; charset=utf-8')
             if not self.management_permitted(): return
             if path.startswith('/api/v1/net'):
                 return store.network.handle(self)
@@ -3820,11 +3823,12 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 elif path == '/api/refresh': store.refresh(int(data['id']))
                 elif path == '/api/delete':
                     if not store.delete(int(data['id'])): raise ValueError('订阅不存在')
-                elif path == '/api/local-node/reset':
+                elif path in ('/api/local-node/reset', '/api/v1/public-subscription/reset'):
                     keys = self.headers.get_all('Idempotency-Key', [])
                     if len(keys) != 1 or not re.fullmatch(r'[!-~]{1,128}', keys[0]):
                         raise ValueError('需要有效的 Idempotency-Key')
-                    return self.json(200, subscription_reset.full_reset(store, keys[0]))
+                    return self.json(200, subscription_reset.full_reset(
+                        store, keys[0], include_public=path == '/api/v1/public-subscription/reset'))
                 elif path == '/api/rotate':
                     store.rotate()
                     return self.json(200, {'ok': True})

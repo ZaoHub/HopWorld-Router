@@ -49,23 +49,21 @@ assert(hiddenRule && /display:\s*none/.test(hiddenRule[1]), 'hidden toast icons 
 const rotateBtn = html.match(/id="public-subscription-rotate"[^>]*>([\s\S]*?)<\/button>/);
 assert(rotateBtn, 'public subscription reset button missing');
 const visible = rotateBtn[1].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, '').trim();
-assert.strictEqual(visible, '重置', `visible label should be exactly 重置, got ${JSON.stringify(visible)}`);
+assert.strictEqual(visible, '重置');
 assert(!rotateBtn[1].includes('重置订阅地址'), 'visible copy must not be the long label');
 assert(/viewBox="0 0 24 24"/.test(rotateBtn[1]), 'reset button should use official Lucide SVG');
 const rotatePath = (icons.match(/"rotate-cw"\s*:\s*"((?:\\.|[^"\\])*)"/) || [])[1];
 assert(rotatePath, 'rotate-cw missing from icon helper');
 assert(rotateBtn[1].includes(JSON.parse('"' + rotatePath + '"')), 'reset icon must be official rotate-cw');
 
-assert(app.includes("await call('/api/rotate', {})"), 'reset must POST /api/rotate');
+assert(!html.includes('data-v1-link="local-node"'), 'public subscription owns the reset entry point');
 assert(app.includes('if (rotatingPublicSubscription) return'), 're-entry must be blocked');
-assert(app.includes("window.hopworldOpenConfirm('重置公网订阅地址', warning, '重置地址', proceed)"),
-  'public subscription confirmation identifies the action');
-assert(app.includes('此操作只更换公网订阅地址，不撤销节点凭证，也不会断开现有连接。'),
-  'the confirmation explains the scope of a public subscription rotation');
-assert(app.includes('if (!confirm(warning)) return'),
+assert(app.includes("window.hopworldOpenConfirm('重置公网订阅和节点凭证', warning, '确认重置', proceed)") && app.includes('本地节点旧凭证将失效'),
+  'public reset explains that node credentials are revoked');
+assert(app.includes("if (!confirm(warning)) return"),
   'fallback confirm should also cancel without submitting');
 assert(v1.includes('window.hopworldOpenConfirm = openConfirm'), 'V1 confirm dialog should be reused');
-assert(app.includes('await refresh()') && app.includes("note('公网订阅地址已重置，请在客户端更新地址')"),
+assert(app.includes('await refresh()') && app.includes("note('公网订阅地址和本地节点凭证已重置，请重新导入新订阅')"),
   'success should refresh URLs then notify');
 assert(app.includes('note(error.message, {error: true})'), 'failure should surface the error');
 assert(!/note\([^)]*token/.test(extract(app, 'async function rotatePublicSubscription', 'function confirmRotatePublicSubscription')),
@@ -78,7 +76,7 @@ assert(!/rotatePublicSubscription\(\)/.test(confirmFn.replace(/void rotatePublic
   'confirm function should not submit except via proceed/onOk');
 
 const rotateFn = extract(app, 'async function rotatePublicSubscription', 'function confirmRotatePublicSubscription');
-assert(rotateFn.includes("call('/api/rotate', {})"), 'submit path stays on /api/rotate');
+assert(rotateFn.includes("call('/api/v1/public-subscription/reset', {}, 'POST', {'Idempotency-Key': key})"), 'submit requests combined reset');
 assert(rotateFn.includes('rotatingPublicSubscription = true'), 'busy flag set before the request');
 assert(rotateFn.includes('button.disabled = true'), 'buttons disabled while in flight');
 
