@@ -116,27 +116,31 @@ def request_echo(port, timeout, target, proxy_established):
             if response.status != 200:
                 return {'error_code': 'rate_limited' if response.status == 429 else 'target_unreachable'}
             body = response.read(257)
-        if len(body) > 256:
-            return {'error_code': 'invalid_echo'}
-        try:
-            text = body.strip().decode('ascii')
-            geo = {}
-            if text.startswith('{'):
-                value = json.loads(text)
-                country, source = value.get('country_code'), value.get('geo_source')
-                if (set(value) != {'ip', 'country_code', 'geo_source'} or not isinstance(value['ip'], str)
-                        or not isinstance(country, str) or not re.fullmatch(r'[A-Z]{2}', country)
-                        or not isinstance(source, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,47}', source)):
-                    return {'error_code': 'invalid_echo'}
-                text = value['ip']
-                geo = {'verified_country_code': country, 'geo_source': source}
-            observed = ipaddress.ip_address(text)
-            public_ip(observed)
-            if observed.version != ipaddress.ip_address(ip).version or observed in local_addresses():
+        return {'rtt_ms': round((time.monotonic() - started) * 1000, 1), **parse_echo(body, ip)}
+
+
+def parse_echo(body, ip):
+    if len(body) > 256:
+        return {'error_code': 'invalid_echo'}
+    try:
+        text = body.strip().decode('ascii')
+        geo = {}
+        if text.startswith('{'):
+            value = json.loads(text)
+            country, source = value.get('country_code'), value.get('geo_source')
+            if (set(value) != {'ip', 'country_code', 'geo_source'} or not isinstance(value['ip'], str)
+                    or not isinstance(country, str) or not re.fullmatch(r'[A-Z]{2}', country)
+                    or not isinstance(source, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,47}', source)):
                 return {'error_code': 'invalid_echo'}
-        except (ValueError, NetError):
+            text = value['ip']
+            geo = {'verified_country_code': country, 'geo_source': source}
+        observed = ipaddress.ip_address(text)
+        public_ip(observed)
+        if observed.version != ipaddress.ip_address(ip).version or observed in local_addresses():
             return {'error_code': 'invalid_echo'}
-        return {'rtt_ms': round((time.monotonic() - started) * 1000, 1), 'observed_ip': str(observed), **geo}
+    except (ValueError, NetError):
+        return {'error_code': 'invalid_echo'}
+    return {'observed_ip': str(observed), **geo}
 
 
 def collect(store, link, target, udp_target=None):

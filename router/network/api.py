@@ -78,7 +78,7 @@ def _dispatch(network, handler, parts, body):
     if method == 'GET' and parts == ['policies', 'active']:
         device = _device(network, handler)
         document = publish(network, device['id'])
-        headers = _policy_headers(document)
+        headers = _policy_headers(document, network)
         if _etag_matches(handler.headers.get('If-None-Match'), headers['ETag']):
             handler.reply(304, '', headers=headers)
             return
@@ -86,7 +86,8 @@ def _dispatch(network, handler, parts, body):
         return
     if method == 'PUT' and parts == ['devices', 'me', 'selection']:
         device = _device(network, handler)
-        _send(handler, select(network, device, body, device['id']))
+        document = select(network, device, body, device['id'])
+        _send(handler, document, headers=_policy_headers(document, network))
         return
     if method == 'POST' and parts == ['devices', 'me', 'leases']:
         device = _device(network, handler)
@@ -153,13 +154,15 @@ def _admin_route(network, handler, method, parts, body):
         _send(handler, monitor(network))
     elif method == 'POST' and parts == ['policies']:
         device = _device_row(network, body.get('device_id'))
-        _send(handler, select(network, device, body, 'admin'))
+        document = select(network, device, body, 'admin')
+        _send(handler, document, headers=_policy_headers(document, network))
     elif method == 'POST' and parts == ['policies', 'rollback']:
         if body.get('confirm') is not True:
             raise NetError('BAD_REQUEST', 'Rollback requires confirmation', 400, False)
         if not isinstance(body.get('device_id'), str):
             raise NetError('BAD_REQUEST', 'Device is invalid', 400, False)
-        _send(handler, rollback(network, body['device_id'], 'admin'))
+        document = rollback(network, body['device_id'], 'admin')
+        _send(handler, document, headers=_policy_headers(document, network))
     elif method == 'POST' and len(parts) == 3 and parts[0] == 'leases' and parts[2] == 'release':
         _send(handler, ipam.release(network, 'admin', parts[1], body.get('confirm')))
     elif method == 'POST' and parts == ['static-leases']:
@@ -204,7 +207,10 @@ def _quality_admin(quality, handler, method, parts, body):
     elif section == 'acceleration' and method == 'POST' and path == ['probes', 'run'] and set(body) == {'node_id'}:
         _send(handler, quality.enqueue(body['node_id'], {}))
     elif section == 'acceleration' and method == 'POST' and path == ['switch']:
-        raise NetError('CONFIG_APPLY_FAILED', 'L3 gateway backend is not installed', 409, False)
+        if set(body) != {'device_id', 'expected_revision', 'node_id', 'confirm'} or body['confirm'] is not True:
+            raise NetError('BAD_REQUEST', 'A confirmed device, revision and WireGuard target are required', 400, False)
+        from router.network.policy_engine import switch_gateway
+        _send(handler, switch_gateway(quality.network, body['device_id'], body['expected_revision'], body['node_id']))
     else:
         raise NetError('NOT_FOUND', 'Request was not found', 404, False)
 
@@ -341,14 +347,15 @@ def _etag_matches(header, tag):
 
 def _send(handler, payload, headers=None):
     if isinstance(payload, dict) and payload.get('schema_version') == 'HW-NET-1':
-        headers = {**(headers or {}), **_policy_headers(payload)}
+        headers = {**_policy_headers(payload), **(headers or {})}
     handler.reply(200, json.dumps(payload, ensure_ascii=False), headers=headers)
 
 
-def _policy_headers(document):
+def _policy_headers(document, network=None):
     headers = {'ETag': etag(document)}
     if document.get('route_mode') == 'router_gateway':
-        headers['X-HopWorld-Dataplane'] = 'inactive'
+        headers['X-HopWorld-Dataplane'] = (network.wireguard.policy_dataplane(document['device_id'])
+                                             if network else 'inactive')
     return headers
 
 

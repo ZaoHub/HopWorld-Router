@@ -7,11 +7,12 @@ import json
 import logging
 import re
 import sqlite3
+import time
 from uuid import uuid4
 
 from router.network.errors import NetError, iso, parse_iso
 from router.network.migrations import audit, immediate
-from router.network.wireguard import config
+from router.network.wireguard import config, routing
 from router.network.wireguard.runtime import Runtime
 
 
@@ -23,6 +24,7 @@ class WireGuard:
     def __init__(self, network):
         self.network = network
         self.runtime = Runtime()
+        self._probe_due = {}
 
     @property
     def store(self):
@@ -182,9 +184,7 @@ class WireGuard:
                                   (row['id'], row['applied_revision'])).fetchone()
             spec = json.loads(revision['spec_json'])
             spec['public_key'] = row['public_key']
-        if spec['role'] == 'outbound_peer':
-            # shortcut: prepare upstream transport and handshake only until the shared route owner is available.
-            spec['addresses'] = []
+        l3 = routing.enabled(self.runtime)
         gateways = {ipaddress.ip_interface(item).version: ipaddress.ip_interface(item) for item in spec['addresses']}
         spec['peers'] = []
         spec['leases'] = []
@@ -211,7 +211,127 @@ class WireGuard:
             else:
                 by_key[peer['public_key']] = item
                 spec['peers'].append(item)
+        if spec['role'] == 'outbound_peer':
+            usable = routing.outbound(spec) if l3 else None
+            spec['addresses'] = [usable[0] + '/32'] if usable else []
+        elif l3 and spec['leases']:
+            spec['routes'] = self._routes(db, spec)
         return spec
+
+    def _routes(self, db, spec):
+        from router.network.policy_engine import _active, _selected_node
+        from router.network.egress_registry import EVIDENCE_TTL, _load_nodes
+
+        now = self.network.now()
+        result = []
+        exits = {}
+        nodes = _load_nodes(db, now)
+        for lease in spec['leases']:
+            if ':' in lease['address']:
+                continue
+            try:
+                _, rules = _active(db, lease['device_id'])
+                if rules['route_mode'] != 'router_gateway' or rules.get('require_ipv6'):
+                    continue
+                node = _selected_node(db, rules, now, nodes)
+                if node['kind'] != 'wireguard_peer' or node['ip_family'] != 'ipv4':
+                    continue
+                upstream_id = node['upstream_ref']
+                if upstream_id not in exits:
+                    row = self._find(db, upstream_id)
+                    exit_spec = self._spec(db, row, applied=True)
+                    usable = routing.outbound(exit_spec)
+                    link = self.runtime._owned(exit_spec) if row['desired_state'] == 'running' else None
+                    exits[upstream_id] = (exit_spec, usable) if link and 'UP' in link.get('flags', []) and usable else None
+                if not exits[upstream_id]:
+                    continue
+                exit_spec, (source, resolver) = exits[upstream_id]
+                remaining = (min(parse_iso(rules['expires_at']), parse_iso(node['probed_at']) + EVIDENCE_TTL) - now)
+                seconds = min(lease['ttl'], int(remaining.total_seconds()))
+                if seconds > 0:
+                    result.append((lease['address'], lease['gateway'], seconds, exit_spec['name'],
+                                   routing.mark(exit_spec), source, resolver, node['udp_ok'],
+                                   min(spec['mtu'], exit_spec['mtu'], 1420) - 40))
+            except NetError:
+                continue
+        return result
+
+    def reconcile(self, db, device_id=None, *, require_route=False):
+        if not routing.enabled(self.runtime):
+            return False
+        rows = list(db.execute("""SELECT * FROM wg_interfaces WHERE role='inbound_gateway'
+            AND desired_state='running' AND applied_revision IS NOT NULL"""))
+        updated = False
+        batches = []
+        for row in rows:
+            if device_id and not db.execute('SELECT 1 FROM wg_peers WHERE interface_id=? AND device_id=?',
+                                           (row['id'], device_id)).fetchone():
+                continue
+            spec = self._spec(db, row, applied=True)
+            if self.runtime._owned(spec):
+                batches.append(self.runtime.rule_bytes(spec))
+                addresses = {peer['address'] for peer in spec['leases'] if peer['device_id'] == device_id}
+                updated |= any(route[0] in addresses for route in spec.get('routes', ()))
+        if require_route and not updated:
+            raise NetError('WG_INTERFACE_NOT_READY', 'An active IPv4 WireGuard peer and verified WireGuard exit are required', 409)
+        if batches:
+            self.runtime.apply_rules(b'\n'.join(batches))
+        return updated
+
+    def probe_egress(self, upstream_id):
+        if not routing.enabled(self.runtime):
+            raise NetError('UPSTREAM_UNSUPPORTED', 'WireGuard routed egress verification is unavailable', 409)
+        with self.store.connect() as db:
+            row = self._find(db, upstream_id)
+            spec = self._spec(db, row, applied=True)
+            if row['desired_state'] != 'running' or self.runtime.status(spec)['state'] != 'running':
+                raise NetError('WG_INTERFACE_NOT_READY', 'Start the WireGuard outbound first', 409)
+        return routing.probe(self.runtime, spec, self.network.quality.target, self.network.quality.udp_target)
+
+    def refresh_egress(self):
+        if not routing.enabled(self.runtime) or not self.network.quality.target:
+            return
+        from router.network.egress_registry import probe
+        from router.network.policy_engine import switch_gateway
+
+        now = time.monotonic()
+        with self.store.connect() as db:
+            candidates = [row['id'] for row in db.execute("""SELECT n.id FROM net_egress_nodes n
+                JOIN wg_interfaces w ON w.id=n.upstream_ref
+                WHERE n.kind='wireguard_peer' AND w.desired_state='running' ORDER BY n.id""")]
+        if not candidates:
+            return
+        node_id = min(candidates, key=lambda item: self._probe_due.get(item, 0))
+        if now < self._probe_due.get(node_id, 0):
+            return
+        self._probe_due[node_id] = now + 40
+        try:
+            observed = probe(self.network, 'monitor', node_id)
+            if observed['status'] == 'verified' or not self.network.quality.config()['auto_switch_enabled']:
+                return
+            with self.store.connect() as db:
+                devices = [dict(row) for row in db.execute("""SELECT subject_id AS id, revision, rules_json
+                    FROM net_route_policies WHERE scope='device' AND status='active'""")]
+            for device in devices:
+                rules = json.loads(device['rules_json'])
+                if (rules['route_mode'] == 'router_gateway' and rules.get('node_id') == node_id
+                        and rules['fallback'] in ('same_region', 'allow_other_region')):
+                    try:
+                        switch_gateway(self.network, device['id'], device['revision'], automatic=True)
+                    except NetError:
+                        continue
+        except NetError as exc:
+            if exc.code not in ('WG_INTERFACE_NOT_READY', 'EGRESS_UNAVAILABLE'):
+                LOGGER.warning('K7 egress verification reported %s', exc.code)
+
+    def policy_dataplane(self, device_id):
+        if not routing.enabled(self.runtime):
+            return 'inactive'
+        try:
+            config = self.client_config({'id': device_id})
+            return config['forwarding']
+        except NetError:
+            return 'inactive'
 
     def _observe(self, row):
         try:
@@ -297,6 +417,8 @@ class WireGuard:
                         self.runtime.start(spec, row['encrypted_keys'])
             except NetError as exc:
                 LOGGER.warning('K7 recovery for %s reported %s', interface_id, exc.code)
+        with self.transaction() as db:
+            self.reconcile(db)
 
     def delete(self, interface_id, data):
         if data != {'confirm': True}:
@@ -429,16 +551,28 @@ class WireGuard:
                          and peer['public_key'] in runtime['peers']]
                 for public_key in sorted({peer['public_key'] for peer in peers}):
                     matching = [peer for peer in peers if peer['public_key'] == public_key]
+                    from router.network.policy_engine import _active
+                    _, policy = _active(db, device['id'])
+                    gateway = routing.enabled(self.runtime) and policy['route_mode'] == 'router_gateway'
+                    routed = any(route[0] in {peer['address'] for peer in matching}
+                                 for route in spec.get('routes', ()))
+                    allowed = [str(ipaddress.ip_network(f"{peer['gateway']}/{ipaddress.ip_address(peer['gateway']).max_prefixlen}"))
+                               for peer in matching]
+                    dns = [peer['gateway'] for peer in matching if ':' not in peer['gateway']] if gateway else []
+                    if gateway:
+                        allowed = ['0.0.0.0/0', '::/0']
                     configs.append({
                         'revision': row['applied_revision'], 'lease_id': matching[0]['lease_id'],
                         'lease_ids': [peer['lease_id'] for peer in matching],
-                        'interface': {'address': [peer['allowed_ips'][0] for peer in matching], 'mtu': spec['mtu'], 'dns': []},
+                        'scope': 'policy_gateway' if gateway else 'gateway_reachability_only',
+                        'forwarding': 'configured' if routed else 'inactive',
+                        'interface': {'address': [peer['allowed_ips'][0] for peer in matching], 'mtu': spec['mtu'], 'dns': dns},
                         'peer': {'public_key': spec['public_key'], 'endpoint': spec['endpoint'],
-                                 'allowed_ips': [str(ipaddress.ip_network(f"{peer['gateway']}/{ipaddress.ip_address(peer['gateway']).max_prefixlen}"))
-                                                 for peer in matching], 'persistent_keepalive': 25},
+                                 'allowed_ips': allowed, 'persistent_keepalive': 25},
                     })
         if not configs:
             raise NetError('WG_INTERFACE_NOT_READY', 'No running WireGuard peer for this device', 409)
+        configs.sort(key=lambda item: item['scope'] != 'policy_gateway')
         return {'schema_version': 'HW-NET-1', 'protocol': 'wireguard', 'device_id': device['id'],
-                'scope': 'gateway_reachability_only', **configs[0], 'configs': configs,
+                **configs[0], 'configs': configs,
                 'security': {'block_ipv6_if_unsupported': True, 'allow_direct_fallback': False}}
