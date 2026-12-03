@@ -4535,9 +4535,6 @@
       catch (error) { note(error.message, {error: true}); }
     });
   });
-  function probeOutcome(id) {
-    return new Promise(resolve => {
-      const started = Date.now();
   const exitDialog = byId('v1-node-exit-dialog');
   const exitForm = byId('v1-node-exit-form');
   const exitStatus = byId('v1-node-exit-status');
@@ -4562,6 +4559,9 @@
     }
   });
 
+  function probeOutcome(id) {
+    return new Promise(resolve => {
+      const started = Date.now();
       const tick = () => {
         const current = (overview?.nodes || []).find(item => item.id === id)?.probe;
         if (current && current.status !== 'testing') { resolve(current); return; }
