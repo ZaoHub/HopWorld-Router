@@ -1098,7 +1098,7 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-net-members .v1-checkbox { justify-content: flex-start; }
 .v1-net-form .v1-actions, .v1-net-form .v1-net-wide, .v1-net-status { grid-column: 1 / -1; }
 .v1-net-form .v1-actions > button { flex: none; width: auto; min-height: 36px; padding: 0 16px; }
-.v1-view:is([data-v1-view="net-ip"], [data-v1-view="net-egress"], [data-v1-view="net-identity"]) {
+.v1-view:is([data-v1-view="net-ip"], [data-v1-view="net-egress"], [data-v1-view="net-policy"], [data-v1-view="net-identity"]) {
   grid-template-columns: minmax(0, 1fr);
 }
 .v1-net-status { min-height: 1.4em; color: var(--v1-muted); }

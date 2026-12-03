@@ -3438,7 +3438,6 @@
     const text = formatAppVersion(version);
     const label = byId('v1-sidebar-version-label');
     if (label) {
-    const previous = new Map((system?.cores || []).map(core => [core.id, core.status]));
       const base = text.replace(/\+runtime\d+$/, '');
       const release = /^v\d+\.\d+\.\d+/.exec(base)?.[0];
       label.textContent = savedTrackingChannel === 'development' && release ? release + 'r' : base;
@@ -3448,6 +3447,7 @@
     if (about) about.textContent = text || dash;
   }
   function renderSystem(value) {
+    const previous = new Map((system?.cores || []).map(core => [core.id, core.status]));
     system = value;
     const cores = value.cores || [];
     const changed = new Set(cores.filter(core =>
