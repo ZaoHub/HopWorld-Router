@@ -16,6 +16,7 @@ import time
 from router.egress_guard import wireguard_rules
 from router.network.errors import NetError, iso
 from router.network.wireguard.config import render
+from router.network.wireguard import routing
 
 
 class Runtime:
@@ -60,6 +61,7 @@ class Runtime:
         tools_ready = all(tools[name] for name in ('wg', 'ip', 'nft'))
         tun = linux and os.access('/dev/net/tun', os.R_OK | os.W_OK)
         vault = bool(tools['age'] and self._identity() and os.environ.get('HOPWORLD_WG_AGE_RECIPIENT'))
+        l3 = bool(tools_ready and vault and routing.enabled(self))
         return {
             'platform': platform.system(), 'isolated_namespace': isolated, 'secrets_ready': vault,
             'management_only': not (isolated and tools_ready and vault),
@@ -67,8 +69,9 @@ class Runtime:
                          'wireguard_go': {'eligible': bool(isolated and tools_ready and tools['wireguard-go'] and tun),
                                           'executable': bool(tools['wireguard-go']), 'tun': tun}},
             'tools': {name: bool(path) for name, path in tools.items()},
-            'gateway_forwarding': False, 'egress_routing': False,
-            'reason': ('仅允许隔离网络中的隧道验证' if isolated and tools_ready and vault
+            'gateway_forwarding': l3, 'egress_routing': l3,
+            'reason': ('隔离命名空间已启用 IPv4 策略转发，当前阻断公网 IPv6' if l3
+                       else '仅允许隔离网络中的隧道验证' if isolated and tools_ready and vault
                        else '需要 Linux 专用网络命名空间、网络管理权限、WireGuard 工具和 age 密钥'),
         }
 
@@ -142,17 +145,28 @@ class Runtime:
             if b'No such file or directory' in result.stderr:
                 return False
             raise NetError('CONFIG_APPLY_FAILED', 'WireGuard firewall table cannot be inspected', 409)
-        tables = [item['table'] for item in json.loads(result.stdout)['nftables'] if 'table' in item]
-        if len(tables) != 1 or tables[0].get('comment') != self._alias(spec):
+        objects = json.loads(result.stdout)['nftables']
+        tables = [item['table'] for item in objects if 'table' in item]
+        # nft 1.0.2 can omit table comments from JSON output.
+        marker = 'owner_' + spec['id']
+        marked = any(item.get('chain', {}).get('name') == marker for item in objects)
+        if len(tables) != 1 or (tables[0].get('comment') != self._alias(spec) and not marked):
             raise NetError('WG_ROUTE_CONFLICT', 'WireGuard firewall table belongs to another owner', 409)
         return True
 
-    def _rules(self, spec):
+    def rule_bytes(self, spec):
         self._table_owner(spec)
         leases = [(peer['address'], peer['gateway'], peer['ttl']) for peer in spec['leases']]
-        rules = wireguard_rules(spec['name'], self._table(spec), self._alias(spec), leases).encode()
+        routes = spec.get('routes', ()) if routing.enabled(self) else ()
+        outbound_mark = (routing.mark(spec) if routing.enabled(self) and spec['role'] == 'outbound_peer'
+                         and routing.outbound(spec) else None)
+        return wireguard_rules(spec['name'], self._table(spec), self._alias(spec), leases, routes, outbound_mark).encode()
+    def apply_rules(self, rules):
         self.call('nft', '--check', '-f', '-', input=rules)
         self.call('nft', '-f', '-', input=rules)
+
+    def _rules(self, spec):
+        self.apply_rules(self.rule_bytes(spec))
 
     def _config(self, spec, encrypted, *, sync):
         config = render(spec, self.decrypt(encrypted)).encode()
@@ -250,6 +264,8 @@ class Runtime:
             else:
                 self._config(spec, encrypted, sync=False)
                 self.call('ip', 'link', 'set', 'dev', name, 'up')
+            if routing.enabled(self) and spec['role'] == 'outbound_peer':
+                routing.prepare(self, spec)
             state = self.status(spec)
             if state['state'] != 'running' or (spec['listen_port'] and state['port'] != spec['listen_port']):
                 raise NetError('CONFIG_APPLY_FAILED', 'WireGuard link did not reach the requested state', 409)
@@ -278,6 +294,7 @@ class Runtime:
             raise NetError('WIREGUARD_UNSUPPORTED', 'WireGuard isolated runtime is unavailable', 409)
         name = spec['name']
         link = self._owned(spec)
+        belongs = self._table_owner(spec)
         if link and link.get('linkinfo', {}).get('info_kind') == 'tun':
             self.call('ip', 'link', 'set', 'dev', name, 'down')
             if name in self.processes:
@@ -292,8 +309,10 @@ class Runtime:
                 raise NetError('CONFIG_APPLY_FAILED', 'WireGuard TUN is down but its process did not release it', 409)
         elif link:
             self.call('ip', 'link', 'delete', 'dev', name)
-        if self._table_owner(spec):
+        if belongs:
             self.call('nft', 'delete', 'table', 'inet', self._table(spec))
+        if link and belongs and routing.enabled(self) and spec['role'] == 'outbound_peer':
+            routing.forget(self, spec)
 
     def reconfigure(self, spec, encrypted):
         self.sync(spec, encrypted)
@@ -311,6 +330,11 @@ class Runtime:
         # Install the restricted lease set before removing obsolete WireGuard peers.
         self._rules(spec)
         self._config(spec, encrypted, sync=True)
+        if routing.enabled(self) and spec['role'] == 'outbound_peer' and (config := routing.outbound(spec)):
+            current = json.loads(self.call('ip', '-j', '-4', 'address', 'show', 'dev', spec['name']).stdout)
+            if not any(item.get('local') == config[0] for link in current for item in link.get('addr_info', [])):
+                raise NetError('CONFIG_APPLY_FAILED', 'Reapply the WireGuard outbound interface for L3', 409)
+            routing.prepare(self, spec)
 
     def status(self, spec):
         if not self._isolated() or not self._tools()['ip']:

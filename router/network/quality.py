@@ -101,7 +101,7 @@ class Quality:
         return {**DEFAULTS, **(json.loads(row['options']) if row else {}),
                 'revision': row['revision'] if row else 0,
                 'target_configured': self.target is not None, 'udp_target_configured': self.udp_target is not None,
-                'dataplane_available': False}
+                'dataplane_available': self.network.wireguard.runtime.capabilities()['gateway_forwarding']}
 
     def save_config(self, payload):
         if set(payload) - (DEFAULTS.keys() | {'revision'}) or type(payload.get('revision')) is not int:
@@ -309,6 +309,7 @@ class Quality:
         while not stopped.wait(2):
             try:
                 self.tick()
+                self.network.wireguard.refresh_egress()
             except (sqlite3.Error, OSError):
                 LOG.warning('Quality monitor could not finish its current cycle')
 
@@ -559,12 +560,13 @@ class Quality:
 
     def events(self, query, *, node_id=None, device_id=None):
         size, offset = _page(query)
-        where, params = ["(action LIKE 'quality.%' OR action LIKE 'policy.%' OR action='egress.probe')"], []
+        where, params = ["(action LIKE 'quality.%' OR action LIKE 'policy.%' OR action='egress.probe' "
+                         "OR action='acceleration.switch.applied')"], []
         if node_id is not None:
             where.append('target=?')
             params.append(node_id)
         if device_id is not None:
-            where.append("target=? AND action IN ('policy.select','policy.rollback')")
+            where.append("target=? AND action IN ('policy.select','policy.rollback','acceleration.switch.applied')")
             params.append(device_id)
         with self.store.connect() as db:
             if node_id is not None:
@@ -582,6 +584,7 @@ class Quality:
             return {'events': events}
 
     def device_paths(self, device):
+        from router.network.egress_registry import _load_nodes
         from router.network.policy_engine import _active
         with self.store.connect() as db:
             policy, rules = _active(db, device['id'])
@@ -592,6 +595,16 @@ class Quality:
             config = self.config(db)
             now = self.network.now()
             paths = []
+            for node in _load_nodes(db, now):
+                if (node['kind'] != 'wireguard_peer' or node['id'] not in allowed
+                        or node['country_code'] != rules['country_code']):
+                    continue
+                verified = node['status'] == 'verified' and node['ip_family'] == 'ipv4' and node['tcp_ok']
+                paths.append({'egress_id': node['id'], 'kind': node['kind'], 'status': node['status'],
+                              'route_verified': verified, 'udp_ok': node['udp_ok'] if verified else None,
+                              'switch_eligible': bool(config['dataplane_available'] and verified
+                                  and node['id'] != rules['node_id'] and not rules.get('require_ipv6')
+                                  and (not rules.get('require_udp') or node['udp_ok']))})
             for entry in self.inventory(db):
                 memberships = [item for item in entry[2]['egresses']
                                if item['id'] in allowed and item['country_code'] == rules['country_code']]
@@ -613,9 +626,13 @@ class Quality:
             config = self.config(db)
             now = self.network.now()
             result = {'candidate_egress_id': None, 'current_egress_id': rules['node_id'],
-                      'route_mode': rules['route_mode'], 'applied': False, 'dataplane_available': False,
+                      'route_mode': rules['route_mode'], 'applied': False,
+                      'dataplane_available': config['dataplane_available'],
                       'policy_revision': policy['revision'], 'excluded': {},
                       'auto_switch_enabled': config['auto_switch_enabled']}
+            gateway = db.execute('SELECT kind FROM net_egress_nodes WHERE id=?', (rules['node_id'],)).fetchone()
+            if gateway and gateway['kind'] == 'wireguard_peer' and rules['route_mode'] == 'router_gateway':
+                return {**result, 'reason': 'wireguard_gateway' if config['dataplane_available'] else 'dataplane_unavailable'}
             if not config['enabled'] or rules['route_mode'] != 'router_gateway':
                 return {**result, 'reason': 'monitoring_disabled_or_client_direct'}
             if rules['fallback'] == 'block':
@@ -666,7 +683,7 @@ class Quality:
             score, picked = max(candidates)
             current_score = view['metrics']['score']
             return {**result, 'candidate_egress_id': picked, 'reason': 'confirmed_failure' if failure else 'sustained_gain',
-                    'execution_reason': 'dataplane_unavailable' if config['auto_switch_enabled'] else 'automatic_switch_disabled',
+                    'execution_reason': 'proxy_advisory_only',
                     'score_delta': round(score - current_score, 1) if current_score is not None else None,
                     'route_verified': True, 'exit_ip_verified': True}
 

@@ -305,10 +305,13 @@
       (data.nodes || []).map(node => {
         const probe = element('button', '探测', 'secondary');
         probe.type = 'button';
-        probe.disabled = node.kind === 'wireguard_peer';
+        probe.disabled = node.kind === 'wireguard_peer' && !data.wireguard_routing;
         probe.addEventListener('click', async () => {
+          probe.disabled = true;
+          status.classList.remove('is-error');
+          status.textContent = '正在探测出口…';
           try { await netCall(`/api/v1/net/admin/egress-nodes/${node.id}/probe`, {}); }
-          catch (error) { showError(status, error); return; }
+          catch (error) { probe.disabled = false; showError(status, error); return; }
           window.hopworldNet.show('net-egress');
         });
         const measured = node.measured || {};
@@ -500,7 +503,9 @@
         ];
       }),
     );
-    const policyCard = card('策略版本', '保存与回滚会更新控制面的策略版本。当前网关尚未接入公网转发。');
+    const policyCard = card('策略版本', egress.wireguard_routing
+      ? '网关策略需要已绑定的 IPv4 WireGuard 设备和实测出口。未验证的流量会被阻断。'
+      : '保存与回滚会更新控制面的策略版本。当前网关未启用公网转发。');
     policyCard.append(form, preview);
     root.replaceChildren(policyCard);
   }
@@ -628,7 +633,9 @@
     const settings = card('监测与调度设置', data.config.target_configured ?
       '受控 HTTPS 回显端点已配置。' : '服务尚未配置受控 HTTPS 回显端点，定时探测暂停。');
     if (data.config.udp_target_configured) settings.append(element('p', '受控 UDP 回显端点已配置。', 'v1-net-note'));
-    settings.append(element('p', 'L3 网关数据面尚未接入，当前可查看调度建议。', 'v1-net-note'));
+    settings.append(element('p', data.config.dataplane_available
+      ? 'WireGuard IPv4 转发已启用。'
+      : 'WireGuard IPv4 转发待启用。', 'v1-net-note'));
     const form = element('form', null, 'v1-net-form');
     for (const [key, label] of Object.entries({enabled: '开启上游健康监测', auto_switch_enabled: '授权智能自动切换'})) {
       const wrap = element('label', null, 'v1-net-check');
@@ -901,10 +908,10 @@
       netCall('/api/v1/net/acceleration/events?limit=50'),
       netCall('/api/v1/net/admin/policies'),
     ]);
-    const records = card('出口调度记录', '记录来自网络策略与探测的审计日志。当前网关数据面尚未接入。');
+    const records = card('出口调度记录', '记录来自网络策略与探测的审计日志。');
     records.append(table(['时间', '事件', '对象', '详情'], data.events.map(event =>
       [qualityDate(event.ts), event.action, event.target, JSON.stringify(event.details_redacted)])));
-    const advisory = card('设备调度建议', '根据设备当前策略和同国出口证据计算，建议不会修改策略。');
+    const advisory = card('设备出口', '同国 WireGuard 出口可在复查后切换。代理出口显示评分建议。');
     const devices = (policy.devices || []).filter(device => device.route_mode === 'router_gateway' && device.status === 'active');
     const field = qualitySelect('设备', 'device_id',
       Object.fromEntries([['', '请选择设备'], ...devices.map(device => [device.id, device.name])]));
@@ -919,12 +926,41 @@
       result.replaceChildren();
       if (!select.value) return;
       try {
-        const data = await netCall('/api/v1/net/acceleration/recommendation?' + new URLSearchParams({device_id: select.value}));
+        const deviceId = select.value;
+        const query = new URLSearchParams({device_id: deviceId});
+        const [data, paths] = await Promise.all([
+          netCall('/api/v1/net/acceleration/recommendation?' + query),
+          netCall('/api/v1/net/acceleration/paths?' + query),
+        ]);
         if (revision !== request) return;
         status.textContent = '';
-        result.append(table(['候选出口', '策略版本', '评分差', '原因', '执行状态'], [
-          [data.candidate_egress_id, data.policy_revision, number(data.score_delta), data.reason, '未应用'],
-        ]));
+        const wireGuard = paths.paths.filter(path => path.kind === 'wireguard_peer');
+        if (wireGuard.length) {
+          result.append(table(['WireGuard 出口', '核验状态', '当前策略', '操作'], wireGuard.map(path => {
+            const button = qualityButton('切换到此出口', async () => {
+              if (!await confirmDanger('切换 WireGuard 出口', '切换前会复查此出口，现有连接可能中断。')) return;
+              if (request !== revision) return;
+              button.disabled = true;
+              status.classList.remove('is-error');
+              status.textContent = '正在复查并切换…';
+              try {
+                const switched = await netCall('/api/v1/net/admin/acceleration/switch', {
+                  device_id: deviceId, node_id: path.egress_id, expected_revision: paths.revision, confirm: true,
+                });
+                if (switched.applied) window.hopworldNet.show('net-acceleration');
+              } catch (error) {
+                if (request === revision) { showError(status, error); button.disabled = false; }
+              }
+            });
+            button.disabled = !path.switch_eligible;
+            return [path.egress_id, path.route_verified ? '已核验' : '待核验',
+              data.current_egress_id === path.egress_id ? '当前出口' : '候选出口', button];
+          })));
+        } else {
+          result.append(table(['候选出口', '策略版本', '评分差', '原因', '执行状态'], [
+            [data.candidate_egress_id, data.policy_revision, number(data.score_delta), data.reason, '建议'],
+          ]));
+        }
         if (Object.keys(data.excluded).length) result.append(table(['排除出口', '原因'], Object.entries(data.excluded)));
       } catch (error) { if (revision === request) showError(status, error); }
     });
@@ -949,7 +985,7 @@
     info.append(compactTable(['后端', '主机检查'], [
       [backends.kernel_wireguard, caps.backends.kernel_wireguard.eligible ? '启动时核验' : '缺少运行条件'],
       [backends.wireguard_go, caps.backends.wireguard_go.eligible ? '可尝试启动' : '缺少运行条件'],
-    ]), element('p', '此页面可验证隧道连通与握手。完整网关转发和上游出口路由尚未接入。', 'v1-net-note'), status);
+    ]), element('p', '管理接入隧道、上游和设备绑定。出口验证在「出口 IP 池」中执行。', 'v1-net-note'), status);
     const button = (label, action, disabled = false) => {
       const node = element('button', label);
       node.type = 'button';

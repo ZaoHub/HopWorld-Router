@@ -1,15 +1,18 @@
 """Build HW-NET-1 policy documents and publish monotonic revisions."""
 
+from contextlib import contextmanager
 from datetime import timedelta
 import hashlib
 import json
+import logging
 
 from router.network.egress_registry import _load_nodes, choose_nodes
 from router.network.errors import NetError, iso, parse_iso
 from router.network.identity import missing_features, required_features
 from router.network import ipam
 from router.network.migrations import audit, immediate
-from router.network import policy_compiler
+from router.network import dataplane_adapter, policy_compiler
+from router.network.wireguard import routing
 
 
 RANKS = {'block': 0, 'same_region': 1, 'allow_other_region': 2}
@@ -31,6 +34,32 @@ def etag(document):
     return '"' + hashlib.sha256(raw).hexdigest()[:32] + '"'
 
 
+@contextmanager
+def _policy_transaction(network, device_id):
+    applied = False
+
+    def save(db, document):
+        nonlocal applied
+        policy_compiler.validate(document)
+        dataplane_adapter.apply(document, network=network, db=db)
+        applied = routing.enabled(network.wireguard.runtime)
+        policy_compiler.commit(network.directory, document)
+
+    try:
+        with immediate(network.store) as db:
+            yield db, save
+    except Exception:
+        if applied:
+            try:
+                with immediate(network.store) as db:
+                    network.wireguard.reconcile(db, device_id)
+                    previous = _document(db, _load(db, device_id), network.now())
+                    policy_compiler.commit(network.directory, previous)
+            except Exception:
+                logging.getLogger(__name__).error('Unable to restore WireGuard policy after failed publication')
+        raise
+
+
 def select(network, device, body, actor):
     if not isinstance(body, dict):
         raise NetError('BAD_REQUEST', 'Selection is invalid', 400, False)
@@ -39,7 +68,7 @@ def select(network, device, body, actor):
     if 'schema_version' in body and body['schema_version'] != 'HW-NET-1':
         raise NetError('CAPABILITY_UNSUPPORTED', 'Unknown schema version', 409, False)
     now = network.now()
-    with immediate(network.store) as db:
+    with _policy_transaction(network, device['id']) as (db, save):
         ipam.sweep(db, now)
         full = _load(db, device['id'])
         row, rules = _active(db, device['id'])
@@ -49,7 +78,8 @@ def select(network, device, body, actor):
                 raise NetError('BAD_REQUEST', 'Expected revision is invalid', 400, False)
             if revision != row['revision']:
                 raise NetError('POLICY_STALE', 'Policy revision is stale', 409, False)
-        updated = _apply_rules(db, full, rules, body, now)
+        l3 = routing.enabled(network.wireguard.runtime)
+        updated = _apply_rules(db, full, rules, body, now, l3=l3)
         if updated is rules:
             document = _document(db, full, now)
         else:
@@ -64,13 +94,82 @@ def select(network, device, body, actor):
                 'country_code': updated['country_code'],
                 'selected_egress_id': updated['node_id'],
             })
-        policy_compiler.commit(network.directory, document)
+        save(db, document)
     return document
+
+
+def switch_gateway(network, device_id, expected_revision, node_id=None, *, automatic=False):
+    """Recheck the chosen WireGuard exit before committing a guarded policy update."""
+    if not routing.enabled(network.wireguard.runtime):
+        raise NetError('CONFIG_APPLY_FAILED', 'The isolated IPv4 WireGuard gateway is inactive', 409, False)
+    if (not isinstance(device_id, str) or not device_id or type(expected_revision) is not int
+            or not automatic and (not isinstance(node_id, str) or not node_id)):
+        raise NetError('BAD_REQUEST', 'Device, expected revision and target egress are required', 400, False)
+
+    def validate_switch(db, now, target_id):
+        current, rules = _active(db, device_id)
+        if current['revision'] != expected_revision:
+            raise NetError('POLICY_STALE', 'Policy revision is stale', 409, False)
+        device = _load(db, device_id)
+        if (device['status'] != 'active' or rules['route_mode'] != 'router_gateway'
+                or parse_iso(rules['expires_at']) <= now or rules.get('require_ipv6')):
+            raise NetError('EGRESS_UNAVAILABLE', 'An active IPv4 gateway policy is required', 409, False)
+        options = network.quality.config(db)
+        if automatic and (not options['enabled'] or not options['auto_switch_enabled']
+                          or rules['fallback'] == 'block'):
+            raise NetError('EGRESS_UNAVAILABLE', 'Automatic failover is not authorized', 409, False)
+        if automatic:
+            last = rules.get('last_switch_at')
+            if last and now - parse_iso(last) < timedelta(seconds=options['cooldown_seconds']):
+                raise NetError('EGRESS_UNAVAILABLE', 'Automatic failover is cooling down', 409, True)
+            count = db.execute("SELECT COUNT(*) FROM net_audit_events WHERE target=? AND "
+                               "action='acceleration.switch.applied' AND actor='monitor' AND ts>=?",
+                               (device_id, iso(now - timedelta(minutes=15)))).fetchone()[0]
+            if count >= options['max_switches']:
+                raise NetError('EGRESS_UNAVAILABLE', 'Automatic failover limit reached', 409, True)
+        pool = _pool(db, rules.get('egress_pool_id'))
+        nodes = [node for node in _load_nodes(db, now) if node['kind'] == 'wireguard_peer'
+                 and node['ip_family'] == 'ipv4' and node['tcp_ok']]
+        if automatic:
+            old = next((node for node in nodes if node['id'] == rules['node_id']), None)
+            if old and old['status'] == 'verified':
+                raise NetError('EGRESS_UNAVAILABLE', 'Current WireGuard exit is still verified', 409, False)
+        if target_id is None:
+            target_id = choose_nodes(nodes, {**pool, 'failure_mode': 'same_region'}, rules['country_code'],
+                                     None, None, now, rules.get('require_udp', False), False)['id']
+        selected = next((node for node in nodes if node['id'] == target_id), None)
+        if (target_id == rules['node_id'] or selected is None
+                or selected['country_code'] != rules['country_code']):
+            raise NetError('EGRESS_UNAVAILABLE', 'Choose a different verified WireGuard exit in the policy country', 409)
+        updated = {**rules, 'node_id': target_id, 'last_switch_at': iso(now)}
+        _selected_node(db, updated, now, nodes)
+        return current, device, rules, updated
+
+    with network.store.connect() as db:
+        _, _, _, candidate = validate_switch(db, network.now(), node_id)
+    target_id = candidate['node_id']
+    actor = 'monitor' if automatic else 'admin'
+    from router.network.egress_registry import probe
+    evidence = probe(network, actor, target_id)
+    if evidence['status'] != 'verified':
+        raise NetError('EGRESS_UNAVAILABLE', 'WireGuard exit could not be reverified', 409, True)
+    with _policy_transaction(network, device_id) as (db, save):
+        now = network.now()
+        current, device, rules, updated = validate_switch(db, now, target_id)
+        document = _assemble(db, device, updated, current['revision'] + 1, now)
+        _replace(db, current, updated, now)
+        save(db, document)
+        audit(db, now, actor, 'acceleration.switch.applied', device_id, {
+            'old_node_id': rules['node_id'], 'new_node_id': target_id, 'policy_revision': document['revision'],
+            'reason': 'wireguard_failure' if automatic else 'administrator',
+            'route_verified': True, 'exit_ip_verified': True,
+        })
+    return {'applied': True, 'policy': document}
 
 
 def rollback(network, device_id, actor):
     now = network.now()
-    with immediate(network.store) as db:
+    with _policy_transaction(network, device_id) as (db, save):
         ipam.sweep(db, now)
         current, rules = _active(db, device_id)
         previous = db.execute(
@@ -87,7 +186,7 @@ def rollback(network, device_id, actor):
         document = _assemble(db, full, restored, current['revision'] + 1, now)
         _replace(db, current, restored, now)
         audit(db, now, actor, 'policy.rollback', device_id, {'revision': current['revision'] + 1})
-        policy_compiler.commit(network.directory, document)
+        save(db, document)
     return document
 
 
@@ -113,7 +212,7 @@ def monitor(network):
     return admin_view(network)
 
 
-def _apply_rules(db, device, rules, body, now):
+def _apply_rules(db, device, rules, body, now, *, l3=False):
     route_mode = body.get('route_mode', rules['route_mode'])
     if not isinstance(route_mode, str) or route_mode not in MODES:
         raise NetError('BAD_REQUEST', 'route_mode is invalid', 400, False)
@@ -146,8 +245,13 @@ def _apply_rules(db, device, rules, body, now):
     last = parse_iso(rules['last_switch_at']) if same_selection and rules.get('last_switch_at') else None
     for flag in ('require_udp', 'require_ipv6'):
         updated[flag] = body.get(flag, rules.get(flag, False))
+    nodes = _load_nodes(db, now)
+    if l3:
+        if device['assignment_kind'] != 'l3_tunnel' or 'wireguard' not in device['features'] or updated['require_ipv6']:
+            raise NetError('CAPABILITY_UNSUPPORTED', 'This gateway requires an IPv4 WireGuard client', 409, False)
+        nodes = [node for node in nodes if node['kind'] == 'wireguard_peer']
     chosen = choose_nodes(
-        _load_nodes(db, now), {**pool, 'failure_mode': fallback}, country, current_id, last, now,
+        nodes, {**pool, 'failure_mode': fallback}, country, current_id, last, now,
         updated['require_udp'], updated['require_ipv6'],
     )
     updated['country_code'] = country
@@ -170,12 +274,12 @@ def _unchanged(rules, updated):
     return updated
 
 
-def _selected_node(db, rules, now):
+def _selected_node(db, rules, now, nodes=None):
     pool = _pool(db, rules.get('egress_pool_id'))
     if RANKS[rules['fallback']] > RANKS[pool['failure_mode']]:
         raise NetError('EGRESS_UNAVAILABLE', 'Selected pool no longer authorizes the policy fallback mode', 409, True)
     return choose_nodes(
-        _load_nodes(db, now), {**pool, 'failure_mode': rules['fallback']}, rules.get('country_code'),
+        _load_nodes(db, now) if nodes is None else nodes, {**pool, 'failure_mode': rules['fallback']}, rules.get('country_code'),
         rules.get('node_id'), None, now, rules.get('require_udp', False), rules.get('require_ipv6', False), pinned=True,
     )
 

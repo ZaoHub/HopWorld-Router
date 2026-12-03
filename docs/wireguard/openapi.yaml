@@ -152,7 +152,7 @@ paths:
       operationId: getWireguardDeviceConfig
       security: [{device: []}]
       responses:
-        '200': {description: 公钥、端点、租约地址、网关主机路由和修订号，scope 为 gateway_reachability_only}
+        '200': {description: 公钥、端点、租约地址和修订号。scope 为 gateway_reachability_only 或 policy_gateway，forwarding 为 inactive 或 configured}
         default: {$ref: '#/components/responses/Error'}
   /devices/me/wireguard/status:
     get:

@@ -11,6 +11,7 @@ import uuid
 from router.network.errors import NetError, PAIRING_MESSAGE, iso
 from router.network.identity import TOKEN_TTL, hash_token, negotiate, new_token
 from router.network.migrations import audit, immediate, pepper
+from router.network.wireguard import routing
 
 
 ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -116,7 +117,9 @@ def enroll(network, payload, remote):
         'device_id': device_id,
         'access_token': token,
         'expires_at': token_expires_at,
-        'allowed_modes': ['client_direct'],
+        'allowed_modes': ['client_direct', 'router_gateway']
+        if {'wireguard', 'l3_tunnel', 'dns_guard', 'kill_switch'} <= set(features)
+        and routing.enabled(network.wireguard.runtime) else ['client_direct'],
         'token': token,
         'token_expires_at': token_expires_at,
         'assignment_kind': kind,
