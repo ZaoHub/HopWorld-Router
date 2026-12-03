@@ -5,7 +5,7 @@ import re
 import subprocess
 
 
-SING_BOX_VERSION = '1.14.4'
+SING_BOX_VERSION = '1.14.6'
 SERVER_NAME = re.compile(r'(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 

@@ -4187,7 +4187,6 @@
       detailLine('UDP 中继', ['http', 'https'].includes(node.protocol) ? '当前适配不支持' : '待实测'),
     );
     if (node.local) {
-      ...(node.core_id ? [tile('gauge', '验证出口', 'probe-exit', node.probe?.status !== 'testing')] : []),
       facts.append(detailLine('业务加密 DNS', securityLabels[node.security?.dns || 'NOT_CONFIGURED']));
       facts.append(detailLine('严格出口 / 客户端 WebRTC', '未支持 / 待客户端实测'));
     } else if (['socks', 'socks5'].includes(node.protocol)) {
@@ -4197,6 +4196,7 @@
     quick.append(
       tile('pencil', '编辑节点', 'edit', true),
       tile('gauge', node.probe?.status === 'testing' ? '测试中…' : '测试连通', 'probe', node.probe?.status !== 'testing'),
+      ...(node.core_id ? [tile('gauge', '验证出口', 'probe-exit', node.probe?.status !== 'testing')] : []),
       tile('scroll-text', '查看日志', 'logs', true),
       tile('download', '导出节点', 'export', node.local),
       tile('copy', '复制节点链接', 'copy-uri', node.local),
