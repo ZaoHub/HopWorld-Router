@@ -25,7 +25,7 @@ assert(defs, 'missing .v1-definitions');
 assert(/\bfont-size:\s*13px\b/.test(defs[0]), '.v1-definitions font-size should be 13px');
 
 const block = css.match(
-  /#v1-overview-cert\s+\.v1-overview-secret-toggle,\s*#v1-overview-access\s+\.v1-overview-secret-toggle\s*\{([\s\S]*?)\n\}/
+  /#v1-overview-cert\s+\.v1-overview-secret-toggle,\s*#v1-overview-access\s+\.v1-overview-secret-toggle,\s*#v1-node-detail\s+\.v1-overview-secret-toggle\s*\{([\s\S]*?)\n\}/
 );
 assert(block, 'homepage secret-toggle CSS block missing or not scoped to cert/access');
 const body = block[1];
@@ -39,7 +39,7 @@ assert(/\bpadding:\s*0\b/.test(body), 'toggle padding should be 0');
 assert(!/\bmin-height:\s*(28px|42px|44px)\b/.test(body), 'toggle must not keep the old 28px or global 42/44 min-height');
 
 const svg = css.match(
-  /#v1-overview-cert\s+\.v1-overview-secret-toggle\s+svg,\s*#v1-overview-access\s+\.v1-overview-secret-toggle\s+svg\s*\{([^}]*)\}/
+  /#v1-overview-cert\s+\.v1-overview-secret-toggle\s+svg,\s*#v1-overview-access\s+\.v1-overview-secret-toggle\s+svg,\s*#v1-node-detail\s+\.v1-overview-secret-toggle\s+svg\s*\{([^}]*)\}/
 );
 assert(svg, 'homepage secret-toggle svg size block missing');
 assert(/\bwidth:\s*14px\b/.test(svg[1]) && /\bheight:\s*14px\b/.test(svg[1]), 'homepage eye icon should be 14px');

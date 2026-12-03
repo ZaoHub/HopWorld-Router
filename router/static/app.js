@@ -6,10 +6,6 @@ let probeTimer;
 let autoObservationTimer;
 let autoObservationBusy = false;
 let ikev2Timer;
-let localTrafficTimer;
-let localTrafficEnabled = false;
-let localTrafficGeneration = 0;
-let localTrafficSample = null;
 let ikev2Editing = false;
 let refreshSeq = 0;
 let ikev2LiveSeq = 0;
@@ -527,54 +523,6 @@ function fmtTrafficBytes(n) {
   if (v < 1048576) return `${(v / 1024).toFixed(1)} KB`;
   if (v < 1073741824) return `${(v / 1048576).toFixed(2)} MB`;
   return `${(v / 1073741824).toFixed(2)} GB`;
-}
-function setLocalTrafficEnabled(enabled) {
-  if (enabled === localTrafficEnabled) return;
-  localTrafficEnabled = enabled;
-  const generation = ++localTrafficGeneration;
-  clearTimeout(localTrafficTimer);
-  localTrafficSample = null;
-  $('#local-traffic-monitor').hidden = !enabled;
-  if (enabled) {
-    $('#local-traffic-status').textContent = '正在读取流量…';
-    $('#local-traffic-values').hidden = true;
-    void refreshLocalTraffic(generation);
-  }
-}
-async function refreshLocalTraffic(generation) {
-  try {
-    const data = await call('/api/local/traffic');
-    if (generation !== localTrafficGeneration) return;
-    const ok = data.state === 'ok' && Number.isFinite(data.up_bytes) && Number.isFinite(data.down_bytes)
-      && data.up_bytes >= 0 && data.down_bytes >= 0;
-    $('#local-traffic-values').hidden = !ok;
-    if (!ok) {
-      const messages = {inactive: '本地网络节点尚未启用', stopped: '本地网络节点未运行', unavailable: '暂时无法读取流量'};
-      $('#local-traffic-status').textContent = messages[data.state] || '暂时无法读取流量';
-      localTrafficSample = null;
-    } else {
-      const now = performance.now();
-      const previous = localTrafficSample;
-      const seconds = previous ? (now - previous.time) / 1000 : 0;
-      const canCalculate = data.instance && previous?.instance === data.instance && seconds > 0
-        && data.up_bytes >= previous.up && data.down_bytes >= previous.down;
-      $('#local-traffic-up-rate').textContent = canCalculate ? `${fmtTrafficBytes(Math.round((data.up_bytes - previous.up) / seconds))}/s` : '—';
-      $('#local-traffic-down-rate').textContent = canCalculate ? `${fmtTrafficBytes(Math.round((data.down_bytes - previous.down) / seconds))}/s` : '—';
-      $('#local-traffic-up').textContent = fmtTrafficBytes(data.up_bytes);
-      $('#local-traffic-down').textContent = fmtTrafficBytes(data.down_bytes);
-      $('#local-traffic-total').textContent = fmtTrafficBytes(data.up_bytes + data.down_bytes);
-      $('#local-traffic-status').textContent = '上行：客户端发往节点 · 下行：节点发往客户端';
-      localTrafficSample = {instance: data.instance, up: data.up_bytes, down: data.down_bytes, time: now};
-    }
-  } catch {
-    if (generation !== localTrafficGeneration) return;
-    localTrafficSample = null;
-    $('#local-traffic-values').hidden = true;
-    $('#local-traffic-status').textContent = '暂时无法读取流量';
-  }
-  if (generation === localTrafficGeneration && localTrafficEnabled) {
-    localTrafficTimer = setTimeout(() => refreshLocalTraffic(generation), 2000);
-  }
 }
 async function call(path, data, method = 'POST') {
   const headers = {'Accept':'application/json'};
@@ -1247,7 +1195,6 @@ async function refresh() {
   const nodes = $('#nodes'); nodes.replaceChildren();
   $('#node-count').textContent = `${data.nodes.length} 个节点`;
   const local = data.local_node || {};
-  setLocalTrafficEnabled(!!local.enabled);
   syncFixedUpstream(local, data.nodes);
   syncLocalForm(local, data.acme || {});
 
@@ -1937,6 +1884,7 @@ function renderPublicSubscription(data) {
   $('#public-subscription-cert-options').hidden = choices.length < 2;
   $('#public-subscription-cert-link').hidden = !!choices.length;
   publicSubscriptionEnable.textContent = publication?.base ? '保存发布设置' : '启用公网订阅';
+  const warning = '旧公网订阅地址将无法更新订阅，请在客户端换用新地址。此操作只更换公网订阅地址，不撤销节点凭证，也不会断开现有连接。';
   publicSubscriptionEnable.disabled = publicSubscriptionBusy || !publication || !choices.length;
   publicSubscriptionDisable.hidden = !publication?.enabled;
   publicSubscriptionDisable.disabled = publicSubscriptionBusy;
@@ -1990,7 +1938,7 @@ async function rotatePublicSubscription() {
   try {
     await call('/api/rotate', {});
     await refresh();
-    note('订阅已完全重置，请重新导入新的订阅地址');
+    note('公网订阅地址已重置，请在客户端更新地址');
   } catch (error) {
     note(error.message, {error: true});
   } finally {
@@ -2002,10 +1950,10 @@ function confirmRotatePublicSubscription() {
   if (rotatingPublicSubscription) return;
   const proceed = () => { void rotatePublicSubscription(); };
   if (typeof window.hopworldOpenConfirm === 'function') {
-    window.hopworldOpenConfirm('重置订阅', '重置后，当前订阅地址及此前通过该订阅获取的所有本地节点将失效，已建立的连接将被强制断开。请重新导入新的订阅地址后使用。此操作不可撤销，不影响其他订阅、流量额度及有效期。', '确认重置', proceed);
+    window.hopworldOpenConfirm('重置公网订阅地址', warning, '重置地址', proceed);
     return;
   }
-  if (!confirm('重置后，当前订阅地址及此前通过该订阅获取的所有本地节点将失效，已建立的连接将被强制断开。请重新导入新的订阅地址后使用。此操作不可撤销，不影响其他订阅、流量额度及有效期。')) return;
+  if (!confirm(warning)) return;
   proceed();
 }
 $('#public-subscription-rotate')?.addEventListener('click', confirmRotatePublicSubscription);

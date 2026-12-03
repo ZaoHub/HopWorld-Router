@@ -5,6 +5,7 @@
     cores: ['内核管理', '浏览网络运行组件，管理代理内核的安装、配置与运行'],
     nodes: ['节点管理', '管理本地发布节点、订阅导入节点与统一域名映射',
       [['导入节点', 'manual-open'], ['添加订阅', 'add-source-open'], ['+ 新建节点', 'publish-core-open']]],
+    'local-node': ['本地网络转节点', '管理本地节点的专用订阅与访问凭证', [['配置本地节点', 'local-node-open']]],
     subscriptions: ['订阅管理', '管理远程订阅源、自动获取、更新并导入代理节点', [['全部更新', 'batch-update'], ['测试全部节点', 'batch-probe'], ['添加订阅', 'add-source-open']]],
     certificates: ['域名与证书', '公网域名、DNS 和 HTTPS 证书'],
     public: ['公网接入', '管理公网订阅、节点端口与 VPS 反向隧道。',
@@ -12,9 +13,9 @@
     traffic: ['流量监控', '实时流量、历史统计、按内核/协议/节点/端口多维度分析'],
     'net-ip': ['虚拟 IP 管理', '地址池、租约、静态绑定与冲突'],
     'net-egress': ['出口 IP 池', '出口节点、实测能力与故障原因'],
-    'net-policy': ['网络策略', '按设备发布路由策略与版本回滚'],
+    'net-policy': ['网络策略', '设备出口选择、版本、预览与回滚'],
     'net-wireguard': ['WireGuard', '接入网关与上游接口'],
-    'net-identity': ['网络身份监控', '设备配对、地址证据与出口证据'],
+    'net-identity': ['网络身份监控', '设备身份、隧道地址与出口真实性'],
     'net-quality': ['网络质量监测中心', '探针、链路分段与监测设置'],
     'net-upstream-health': ['上游节点健康', '链路验证、抖动与历史趋势'],
     'net-acceleration': ['出口调度记录', '设备策略、故障与变更审计'],
@@ -204,9 +205,10 @@
       return item;
     }));
   }
-  function badge(core) {
+  function badge(core, changed = false) {
     const item = element('span', statuses[core.status] || '未能确认', 'v1-status');
     item.dataset.state = core.status;
+    if (changed) window.hopworldTheme?.motion?.flashCoreStatus?.(item, document);
     return item;
   }
   function renderOverview() {
@@ -346,6 +348,11 @@
       ['证书状态', certLabel],
       ['剩余有效期', Number.isFinite(acme.days_left) ? `${acme.days_left} 天` : dash],
       ['自动续签', acme.automatic ? '已开启' : '未开启'],
+      ['下次证书检查', acme.next_check ? formatWhen(acme.next_check) : dash],
+      ['部署状态', websiteCertificateStates[acme.website_deployment]
+        || (acme.deployment_status === 'issued'
+          ? (overview.public_subscription?.enabled && overview.public_subscription.domain === acme.domain ? '已绑定公网订阅' : '已签发')
+          : '证书不可用')],
     ]);
     metrics('v1-overview-nodes', [
       ['全部节点', nodes.length, 'layout-grid'],
@@ -1088,6 +1095,13 @@
   const profileUpstream = profileForm.elements.upstream_id;
   const profileMode = profileForm.elements.egress;
   const profileSubmit = byId('v1-core-profile-submit');
+  const publicationStates = {
+    draft: '配置未保存', saved: '配置已保存，尚未生效', starting: '核心正在启动',
+    listening: '服务监听成功', handshake: '握手验证成功', egress: '出口验证成功',
+  };
+  const capabilityLabels = {
+    supported: '支持', tcp_only: '仅 TCP', gateway_required: '需网关，当前不可用', unsupported: '不支持',
+  };
   const addressResult = byId('v1-core-address-result');
   const addressCheck = byId('v1-core-address-check');
   let profileCore;
@@ -1326,12 +1340,18 @@
         ? '已应用加密 DNS，出口防泄漏待验证。'
         : '固定上游由内核配置约束。严格出口尚未开放，客户端 DNS 和 WebRTC 需要单独实测。';
       profileUpstream.replaceChildren(new Option('请选择已启用的上游', ''));
-      const compatible = saved.fixed_upstream === 'socks' ? ['socks', 'socks5'] :
-        ['socks', 'socks5', 'http', 'https', 'vless', 'vmess', 'trojan', 'ss', 'shadowsocks'];
       for (const node of overview?.nodes || []) {
-        if (!node.local && node.enabled && compatible.includes(node.protocol)) {
-          profileUpstream.add(new Option(node.title + ' · ' + node.protocol.toUpperCase(), node.id));
-        }
+        if (node.local || !node.enabled) continue;
+        const protocol = {socks: 'socks5', shadowsocks: 'ss', hy2: 'hysteria2'}[node.protocol] || node.protocol;
+        const capability = saved.upstream_capabilities?.[protocol] || 'unsupported';
+        const option = new Option(node.title + ' · ' + protocol.toUpperCase() + ' · ' + capabilityLabels[capability], node.id);
+        option.disabled = !['supported', 'tcp_only'].includes(capability);
+        profileUpstream.add(option);
+      }
+      if (!saved.fixed_upstream) {
+        const option = new Option('绑定 SOCKS5 需网关，当前不可用', 'fixed');
+        option.disabled = true;
+        profileMode.add(option);
       }
       profileUpstream.value = saved.upstream_id || '';
       byId('v1-core-profile-certificate').hidden = !saved.certificate_required;
@@ -1346,7 +1366,7 @@
         ? '保存后，Hysteria 2 和 TUIC 将一起切换到独立 sing-box，使用这里选择的出口。'
         : '保存后将切换到独立发布，切换期间连接会短暂中断。';
       if (saved.legacy) profileSubmit.textContent = '切换并启动';
-      profileStatus.textContent = '';
+      profileStatus.textContent = publicationStates[saved.publication_state] || publicationStates.draft;
       profileBody.inert = false;
       syncProfileEgress();
       syncProfileSubmit();
@@ -1358,6 +1378,9 @@
     }
   }
 
+  profileForm.addEventListener('input', () => {
+    if (!profileBody.inert) profileStatus.textContent = publicationStates.draft;
+  });
   profileMode.addEventListener('change', syncProfileEgress);
   profileForm.elements.tls_mode.addEventListener('change', syncProfileAddress);
   for (const name of ['address_mode', 'address_family', 'ddns', 'bound_domain']) {
@@ -1564,7 +1587,8 @@
       profile.ip_certificate_email = fields.ip_certificate_email.value.trim();
     }
     profileSubmit.disabled = true;
-    profileStatus.textContent = profile.tls_mode === 'ip_acme' ? '正在检查或申请公网 IP 证书…' : '正在配置并启动内核…';
+    profileBody.inert = true;
+    profileStatus.textContent = profile.tls_mode === 'ip_acme' ? '正在检查或申请公网 IP 证书…' : publicationStates.starting;
     try {
       const componentId = profileForm.dataset.componentId;
       if (componentId && window.hopworldComponents) {
@@ -1583,7 +1607,8 @@
       else note(error.message, {error: true});
     } finally {
       if (request === profileRequest) {
-        profileStatus.textContent = '';
+        profileBody.inert = false;
+        if (profileDialog.open) profileStatus.textContent = publicationStates.draft;
         syncProfileSubmit();
       }
     }
@@ -1615,7 +1640,7 @@
         return;
       }
       if (!result.update) {
-        note(core.name + ' 已是最新版本 ' + result.latest);
+        note(core.name + ' 已达到当前锁定版本 ' + result.latest);
         return;
       }
       clearNote();
@@ -1683,7 +1708,7 @@
       installJob = null;
       if (result.uptodate) {
         if (result.system) renderSystem(result.system);
-        note(core.name + ' 已是最新版本 ' + (result.version || ''));
+        note(core.name + ' 已达到当前锁定版本 ' + (result.version || ''));
         return;
       }
       if (result.system) renderSystem(result.system);
@@ -1759,7 +1784,7 @@
     if (!picked.length) { note('先勾选已经安装的内核'); return; }
     void copyText(picked.map(core => `${core.name} ${core.path}`).join('\n'), `已复制 ${picked.length} 个程序路径`);
   }
-  function renderCores() {
+  function renderCores(changed = new Set()) {
     const cores = system?.cores || [];
     const installed = cores.filter(core => core.installed).length;
     const navCount = byId('v1-core-nav-count');
@@ -1827,7 +1852,7 @@
       nameBox.append(mark, pick);
       nameCell.append(nameBox);
       const state = element('td');
-      state.append(badge(core));
+      state.append(badge(core, changed.has(core.id)));
       const count = publishedCount(core);
       const ports = element('div', null, 'v1-port-line');
       ports.append(element('span', 'TCP: ' + (core.tcp_ports?.length ? core.tcp_ports.join(', ') : dash)), element('small', 'UDP: ' + (core.udp_ports?.length ? core.udp_ports.join(', ') : dash)));
@@ -1891,6 +1916,12 @@
     }
   }
 
+  const websiteCertificateStates = {
+    reload_ok: '网站配置已通过检查并重载',
+    rolled_back: '网站部署失败，已回滚',
+    rollback_reload_failed: '证书已恢复，网站重载失败',
+  };
+
   function renderCertificates() {
     if (!overview) return;
     const now = Date.now() / 1000;
@@ -1901,10 +1932,11 @@
       return [family === 'ipv6' ? '公网 IPv6' : '公网 IPv4', [
         cert.address, cert.challenge === 'tls-alpn' ? 'TLS-ALPN-01' : 'HTTP-01',
         cert.expires > now ? `有效至 ${formatWhen(cert.expires)}` : '已到期',
-        cert.expires > now && cert.expires - now <= 48 * 3600 && '不足 48 小时，请检查续签状态',
+        cert.expiry_alert === 'critical' && '严重告警：48 小时内到期',
         cert.enabled ? '自动续签' : '自动续签已关闭',
         cert.last_check && `最近检查 ${formatWhen(cert.last_check)}`,
-        cert.retry_at > now && `下次重试 ${formatWhen(cert.retry_at)}`,
+        cert.next_check && `下次检查 ${formatWhen(cert.next_check)}`,
+        cert.deployment_status === 'issued' && '证书已签发',
         !!subscription?.base && subscription.domain === cert.address && '已绑定公网订阅',
         cert.error,
       ].filter(Boolean).join(' · ')];
@@ -1915,6 +1947,8 @@
         managementValid ? `有效至 ${formatWhen(now + management.days_left * 86400)}`
           : Number.isFinite(management.days_left) ? '已到期' : '',
         '由系统 Certbot 管理',
+        management.expiry_alert === 'critical' && '严重告警：48 小时内到期',
+        websiteCertificateStates[management.website_deployment],
         managementValid && subscription?.base && subscription.domain === management.host && '已绑定公网订阅',
         management.error,
       ].filter(Boolean).join(' · ')]);
@@ -1953,7 +1987,7 @@
     const valid = matched && acme.certificate_valid;
     const expiring = valid && acme.days_left <= 14;
     const renew = matched && acme.automatic;
-    const certState = valid ? (acme.error ? '有效 · 续签异常' : '有效') : matched && acme.state === 'expired' ? '已到期' :
+    const certState = valid ? (acme.expiry_alert === 'critical' ? '严重告警 · 48 小时内到期' : acme.error ? '有效 · 续签异常' : '有效') : matched && acme.state === 'expired' ? '已到期' :
       matched && acme.error ? '签发异常' : matched && acme.enabled ? '待签发' : '未签发';
     const manual = acme.source === 'manual';
     const certService = !matched ? dash : manual ? '手动导入' : 'Let’s Encrypt';
@@ -1982,9 +2016,12 @@
       dns: [['DNS 解析', hasDomain ? resolved : dash], ['记录类型', records],
         ['IPv4', dns?.resolved_ipv4?.join('、') || dash], ['IPv6', dns?.resolved_ipv6?.join('、') || dash]],
       acme: [['证书来源', certService], ['验证方式', method], ['申请状态', certState],
-        ['续签阈值', renew && Number.isFinite(acme.renew_days) ? `剩余 ${acme.renew_days} 天时` : dash]],
+        ['续签阈值', renew && Number.isFinite(acme.renew_days) ? `剩余 ${acme.renew_days} 天时` : dash],
+        ['下次检查', matched && acme.next_check ? formatWhen(acme.next_check) : dash],
+        ['最近错误', matched && acme.error ? acme.error : dash]],
       certificate: [['证书域名', matched ? acme.domain : dash], ['证书状态', certState], ['剩余有效期', remaining],
-        ['自动续签', renew ? '已开启' : '未开启']],
+        ['自动续签', renew ? '已开启' : '未开启'],
+        ['网站部署', matched ? websiteCertificateStates[acme.website_deployment] || '未确认' : dash]],
     };
     definitions('v1-cert-details', detailPanels[certificatePanel]);
     definitions('v1-cert-integrations', [['证书来源', certService], ['验证方式', method],
@@ -3044,6 +3081,7 @@
     NOT_CONFIGURED: '未配置', CONFIGURED_NOT_APPLIED: '已保存，待应用', ACTIVE_UNVERIFIED: '已应用，待验证',
     PROTECTION_FAILED: '已应用版本未运行', VERIFIED_FOR_SCOPE: '已验证指定范围', UNSUPPORTED: '未支持',
     INCONCLUSIVE: '待核验', PASS: '通过', FAIL: '失败', PENDING: '等待运行', RUNNING: '运行中',
+    RULES_OBSERVED: '已观测到两层隔离规则',
     apply: '应用策略', rollback: '回滚策略', test: '诊断发布入口', validate: '校验配置',
     'policy.save': '保存策略', 'resolver.create': '新增解析器',
     DNS_CONFIG: '运行版本', DNS_A: 'DNS A', DNS_AAAA: 'DNS AAAA', IPV4: 'IPv4 出口', IPV6: 'IPv6 出口',
@@ -3078,6 +3116,7 @@
   async function renderSecuritySelection() {
     const policy = currentNetworkPolicy();
     const capabilities = networkSecurity.capabilities;
+    const gateway = networkSecurity.lan_gateway;
     const gatewayMissing = capabilities.gateway_missing_requirements || [];
     const gatewayStatus = capabilities.platform === 'linux'
       ? (gatewayMissing.length ? '当前缺少 ' + gatewayMissing.join('、') + '。' : '') +
@@ -3091,8 +3130,12 @@
       ['保存 / 应用 / 验证版本', [policy?.desired_revision, policy?.active_revision, policy?.verified_revision].map(value => value ?? dash).join(' / ')],
       ['运行环境', ({linux: 'Linux', darwin: 'macOS', win32: 'Windows'}[capabilities.platform] || capabilities.platform) +
         ' · 适配 sing-box ' + capabilities.sing_box_version],
-      ['严格 LAN 网关', gatewayStatus + ' 后台严格发布尚未开放。'],
-      ['控制面例外', '无。业务策略的 DNS 仅作用于所选实例。'],
+      ['严格 LAN 网关', gateway?.status === 'ACTIVE_UNVERIFIED'
+        ? '已观测到网关运行，实际出口待验证。' : gatewayStatus],
+      ['LAN 网关出口阻断', [securityLabels[gateway?.kill_switch] || dash,
+        gateway?.observed_at ? formatWhen(gateway.observed_at) : null].filter(Boolean).join(' · ')],
+      ['发布实例严格模式', securityLabels[capabilities.modes.strict]],
+      ['控制面例外', '当前无细粒度例外。管理服务使用独立网络路径。'],
     ]);
     syncSecurityButtons();
     const report = byId('v1-security-report');
@@ -3395,6 +3438,7 @@
     const text = formatAppVersion(version);
     const label = byId('v1-sidebar-version-label');
     if (label) {
+    const previous = new Map((system?.cores || []).map(core => [core.id, core.status]));
       const base = text.replace(/\+runtime\d+$/, '');
       const release = /^v\d+\.\d+\.\d+/.exec(base)?.[0];
       label.textContent = savedTrackingChannel === 'development' && release ? release + 'r' : base;
@@ -3406,7 +3450,11 @@
   function renderSystem(value) {
     system = value;
     const cores = value.cores || [];
-    renderCores();
+    const changed = new Set(cores.filter(core =>
+      Object.hasOwn(statuses, core.status) && Object.hasOwn(statuses, previous.get(core.id)) &&
+      previous.get(core.id) !== core.status
+    ).map(core => core.id));
+    renderCores(page === 'cores' && byId('v1-component-legacy')?.open ? changed : undefined);
     renderSettingsLogCores();
     renderPublicLogs();
     byId('v1-cores-overview').replaceChildren(...cores.map(core => {
@@ -3416,7 +3464,7 @@
       name.append(element('small', core.version || '版本未读取'));
       const configuredPorts = [...(core.tcp_ports || []).map(port => 'TCP ' + port), ...(core.udp_ports || []).map(port => 'UDP ' + port)];
       const state = element('span', null, 'v1-core-state');
-      state.append(badge(core));
+      state.append(badge(core, page === 'overview' && changed.has(core.id)));
       if (configuredPorts.length) state.append(element('small', configuredPorts.join(' · ')));
       row.append(mark, name, state);
       return row;
@@ -3657,7 +3705,7 @@
   let customTraffic = [];
   let trafficGraph;
   const trafficScope = byId('v1-traffic-scope');
-  const activeTraffic = () => trafficScope.value === 'legacy' ? traffic?.legacy || {} : traffic || {};
+  const activeTraffic = () => trafficScope.value === 'relay' ? traffic?.relay || {} : traffic || {};
   function publisherBytes(profile, port) {
     const rows = (traffic?.publishers || []).filter(row => row.publisher === profile && row.port === port);
     return rows.length ? rows.reduce((total, row) => total + row.total_bytes, 0) : null;
@@ -3665,7 +3713,7 @@
 
   function selectedTrafficSamples() {
     const view = activeTraffic();
-    if (trafficRange === 'live') return view.live || (trafficScope.value === 'legacy' ? [] : liveSamples);
+    if (trafficRange === 'live') return view.live || (trafficScope.value === 'relay' ? [] : liveSamples);
     if (trafficRange !== 'custom') return view[trafficRange] || [];
     const today = view.daily?.at(-1);
     return customTraffic.map(item => item.date === today?.date ? today : item);
@@ -3716,13 +3764,13 @@
     ]);
     const today = value.today?.total_bytes;
     const hasTraffic = today > 0;
-    const legacy = trafficScope.value === 'legacy';
+    const relay = trafficScope.value === 'relay';
     byId('v1-traffic-donut-total').textContent = bytes(today);
     byId('v1-traffic-donut').classList.toggle('has-traffic', hasTraffic);
-    byId('v1-traffic-coverage').textContent = legacy ? '旧版 Xray 独立保留的历史计数。' :
+    byId('v1-traffic-coverage').textContent = relay ? `VPS 端 FRP 转发字节 · 已采集 ${value.tracked_publishers ?? 0} / ${value.active_publishers ?? 0} 个映射。` :
       `已采集 ${value.tracked_publishers ?? 0} / ${value.active_publishers ?? 0} 个运行实例，合计仅含有计数器的实例。`;
     byId('v1-traffic-cores').replaceChildren(...knownCores().map(({id, name}) => {
-      const total = legacy ? id === 'xray-core' ? today : null : value.by_core?.[id]?.total_bytes;
+      const total = value.by_core?.[id]?.total_bytes;
       const row = element('li');
       row.dataset.core = id;
       const mark = element('i', null, 'v1-traffic-core-dot');
@@ -3740,13 +3788,13 @@
     const grouped = new Map();
     const measured = (value.publishers || []).filter(row => row.protocol && row.port);
     for (const row of measured) grouped.set(row.protocol, (grouped.get(row.protocol) || 0) + row.total_bytes);
-    definitions('v1-traffic-protocols', [...grouped].map(([protocol, total]) => [protocolName(protocol), bytes(total)]));
+    definitions('v1-traffic-protocols', [...grouped].map(([protocol, total]) => [relay ? protocol.toUpperCase() : protocolName(protocol), bytes(total)]));
     byId('v1-traffic-protocol-hint').textContent = measured.length
       ? '仅合计可归属到单一协议的实例。' : '暂无可归属到单一协议的采样。';
     const ranking = measured.sort((a, b) => b.total_bytes - a.total_bytes).slice(0, 10);
     const rows = ranking.map((item, index) => {
       const row = element('tr');
-      row.append(...[index + 1, `${coreName(item.core)}:${item.port}`, protocolName(item.protocol),
+      row.append(...[index + 1, `${coreName(item.core)}:${item.port}`, relay ? item.protocol.toUpperCase() : protocolName(item.protocol),
         bytes(item.total_bytes), hasTraffic ? `${(100 * item.total_bytes / today).toFixed(1)}%` : dash].map(label => element('td', label)));
       return row;
     });
@@ -3774,7 +3822,7 @@
     byId('v1-traffic-week-status').textContent = days.length
       ? `已有 ${days.length} / 7 天采样，含今天${days.some(point => point.estimated) ? '，部分数据为估算值' : ''}。`
       : '暂无最近 7 天采样。';
-    const states = {ok:'正在采集', inactive:'没有运行中的发布实例', stopped:'本地节点未运行', unavailable:'计数器不可用'};
+    const states = {ok:'正在采集', inactive:relay ? '没有启用的中转映射' : '没有运行中的发布实例', stopped:'本地节点未运行', unavailable:'计数器不可用'};
     definitions('v1-traffic-details', [
       ['采集状态', states[value.state] || '正在读取'],
       ['最近采样', value.sampled_at ? new Date(value.sampled_at * 1000).toLocaleString() : dash],
@@ -4046,6 +4094,9 @@
     if (Number.isInteger(node.port)) return node.port;
     if (node.protocol === 'hysteria2' || node.protocol === 'hy2') return local.quic?.hy2_port || dash;
     if (node.protocol === 'tuic') return local.quic?.tuic_port || dash;
+    if (node.core_id && node.publication_state) {
+      return [publicationStates[node.publication_state], node.publication_state === 'saved' ? 'stopped' : 'running'];
+    }
     return local.port || dash;
   }
   function nodeUpstream(node) {
@@ -4128,7 +4179,7 @@
       detailLine('最终出口策略', node.core_id ? nodeUpstream(node) : node.local ? (overview?.local_node?.egress_protocol_info?.detail || '跟随本地节点') : '不经本机转发'),
       detailLine('今日流量', node.local && node.core_id ? bytes(publisherBytes(node.profile_id || node.core_id, node.port)) : '未单独统计'),
     );
-    if (node.probe?.detail && !['ok', 'testing'].includes(node.probe.status)) {
+    if (node.probe?.detail && (node.probe.egress_verified || !['ok', 'testing'].includes(node.probe.status))) {
       facts.append(detailLine('测试详情', node.probe.detail));
     }
     facts.append(
@@ -4136,6 +4187,7 @@
       detailLine('UDP 中继', ['http', 'https'].includes(node.protocol) ? '当前适配不支持' : '待实测'),
     );
     if (node.local) {
+      ...(node.core_id ? [tile('gauge', '验证出口', 'probe-exit', node.probe?.status !== 'testing')] : []),
       facts.append(detailLine('业务加密 DNS', securityLabels[node.security?.dns || 'NOT_CONFIGURED']));
       facts.append(detailLine('严格出口 / 客户端 WebRTC', '未支持 / 待客户端实测'));
     } else if (['socks', 'socks5'].includes(node.protocol)) {
@@ -4486,6 +4538,30 @@
   function probeOutcome(id) {
     return new Promise(resolve => {
       const started = Date.now();
+  const exitDialog = byId('v1-node-exit-dialog');
+  const exitForm = byId('v1-node-exit-form');
+  const exitStatus = byId('v1-node-exit-status');
+  const exitSubmit = exitForm.querySelector('[type="submit"]');
+  let exitRequest = 0;
+  byId('v1-node-exit-cancel').addEventListener('click', () => exitDialog.close());
+  exitForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const request = ++exitRequest;
+    const id = exitForm.dataset.nodeId;
+    exitSubmit.disabled = true;
+    exitStatus.textContent = '正在验证公网出口…';
+    try {
+      await call('/api/probe', {id, mode: 'full', expected_exit_ip: exitForm.elements.expected_exit_ip.value.trim()});
+      await refresh();
+      const result = await probeOutcome(id);
+      if (request === exitRequest) exitStatus.textContent = result?.detail || '出口验证未完成';
+    } catch (error) {
+      if (request === exitRequest) exitStatus.textContent = error.message;
+    } finally {
+      if (request === exitRequest) exitSubmit.disabled = false;
+    }
+  });
+
       const tick = () => {
         const current = (overview?.nodes || []).find(item => item.id === id)?.probe;
         if (current && current.status !== 'testing') { resolve(current); return; }
@@ -4508,6 +4584,15 @@
         if (!core) { note('未找到此节点的发布内核，请刷新节点列表', {error: true}); return; }
         await openCoreProfile(core, {source: coreId, port: node.port, protocol}, node.profile_id);
         return;
+    if (action === 'probe-exit' && node?.core_id) {
+      exitRequest++;
+      exitForm.reset();
+      exitForm.dataset.nodeId = id;
+      exitSubmit.disabled = false;
+      exitStatus.textContent = '';
+      exitDialog.showModal();
+      return;
+    }
       }
       upstreamSelection = {id: node.id};
       upstreamNameForm.elements.alias.value = node.custom_name || '';
@@ -4597,6 +4682,116 @@
     if (compactNav.matches && event.target.closest('a')) {
       setMenu(false);
       menuToggle.focus({preventScroll: true});
+  const localResetPath = '/api/local-node/reset';
+  const localResetKey = 'hopworld.local-node.reset.request';
+  const localResetPhases = {
+    IDLE: '尚未重置', PREPARE: '正在准备重置', REVOKING: '正在撤销旧凭证',
+    TERMINATING: '正在断开旧连接', APPLYING: '正在应用新凭证', VERIFYING: '正在验证新凭证',
+    PENDING: '正在等待重置', FAILED_LOCKED: '重置未完成，订阅已锁定。修复问题后可重试。',
+    NOT_EXECUTED: '重置未执行，原授权仍有效。', SUCCEEDED: '重置完成',
+  };
+  let localResetData;
+  let localResetBusy = false;
+  let localResetTimer;
+  const resetButton = byId('local-reset-submit');
+  const resetStatus = byId('local-reset-status');
+  const resetInput = byId('local-reset-url');
+  const resetCopy = byId('local-reset-copy');
+
+  function hideLocalResetAddress() {
+    resetInput.value = '';
+    resetCopy.disabled = true;
+    byId('local-reset-address').hidden = true;
+  }
+
+  function renderLocalReset(data, outstanding) {
+    const {name, task} = data;
+    const phase = task.phase;
+    const locked = phase === 'FAILED_LOCKED';
+    const terminal = locked || phase === 'SUCCEEDED' || phase === 'NOT_EXECUTED' || phase === 'IDLE';
+    const known = Object.hasOwn(localResetPhases, phase);
+    const retry = locked || outstanding;
+    const details = [task.operation_id && `任务 ${task.operation_id}`, task.generation != null && `版本 ${task.generation}`].filter(Boolean);
+    const status = outstanding && terminal && !locked ? '上次请求的结果尚未确认，请重试原请求。' : localResetPhases[phase];
+    const evidence = Object.entries(task.instances || {}).map(([instance, result]) =>
+      `${instance}：旧认证拒绝${result.old_auth === 'verified' ? '已验证' : '未确认'}，旧会话终止${result.old_sessions === 'verified' ? '已验证' : '未确认'}`);
+    const committed = task.revocation_committed == null ? '' : task.revocation_committed ? '撤销事务已提交' : '撤销事务未提交';
+    resetStatus.textContent = [status || '无法识别任务状态，请刷新。', task.reason, committed, ...details, ...evidence].filter(Boolean).join(' · ');
+    byId('local-reset-name').textContent = `目标节点：${name}`;
+    resetButton.textContent = retry ? `重试「${name}」的重置` : `重置「${name}」`;
+    resetButton.disabled = !terminal || !known || (locked && !task.operation_id);
+    if (!outstanding && phase === 'SUCCEEDED' && data.eligible !== false && task.eligible !== false && typeof data.url === 'string' && data.url.trim()) {
+      resetInput.value = data.url;
+      byId('local-reset-address').hidden = false;
+      resetCopy.disabled = false;
+    }
+    if (known && !terminal) localResetTimer = setTimeout(() => readLocalReset(), 2000);
+  }
+
+  async function readLocalReset(submit = false) {
+    if (location.hash !== '#local-node' || localResetBusy) return;
+    clearTimeout(localResetTimer);
+    localResetBusy = true;
+    resetButton.disabled = true;
+    byId('local-reset-refresh').disabled = true;
+    hideLocalResetAddress();
+    if (submit || !localResetData) resetStatus.textContent = submit ? '正在提交重置请求…' : '正在读取节点状态…';
+    try {
+      let key = sessionStorage.getItem(localResetKey);
+      let receipt;
+      let rejection = '';
+      let data;
+      if (submit) {
+        if (!key) {
+          key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+          sessionStorage.setItem(localResetKey, key);
+        }
+        const response = await fetch(localResetPath, {method: 'POST', headers: {'Idempotency-Key': key, 'Content-Type': 'application/json'}, body: '{}'});
+        if (response.status === 401) { location.replace('/login' + location.hash); return; }
+        const result = await response.json();
+        if (response.ok) receipt = result.task || result;
+        else rejection = humanizeApiMessage(result.error) || `请求失败 (${response.status})`;
+        if (result.task && result.name) data = result;
+      }
+      if (!data?.task || !data.name) {
+        if (location.hash !== '#local-node') return;
+        const response = await fetch(localResetPath, {cache: 'no-store'});
+        if (response.status === 401) { location.replace('/login' + location.hash); return; }
+        if (!response.ok) throw new Error(`无法读取重置状态 (${response.status})`);
+        data = await response.json();
+      }
+      if (typeof data.name !== 'string' || !data.name.trim() || !data.task?.phase) throw new Error('服务未返回节点名称或任务状态');
+      const task = data.task;
+      const acknowledged = receipt && (!receipt.operation_id || receipt.operation_id === task.operation_id)
+        && (receipt.generation == null || receipt.generation === task.generation);
+      if (key && task.phase !== 'IDLE' && Object.hasOwn(localResetPhases, task.phase)
+          && (acknowledged || key === task.operation_id || (rejection && task.phase === 'FAILED_LOCKED'))) {
+        sessionStorage.removeItem(localResetKey);
+        key = null;
+      }
+      localResetData = data;
+      if (location.hash === '#local-node') renderLocalReset(data, !!key);
+    } catch (error) {
+      resetStatus.textContent = `${error.message}。请刷新状态后重试。`;
+      if (submit && localResetData) {
+        resetButton.textContent = `重试「${localResetData.name}」的请求`;
+        resetButton.disabled = false;
+      }
+    } finally {
+      localResetBusy = false;
+      byId('local-reset-refresh').disabled = false;
+    }
+  }
+  byId('local-reset-refresh').onclick = () => readLocalReset();
+  resetCopy.onclick = () => { if (!resetCopy.disabled && resetInput.value) void copySubscriptionLink(resetInput); };
+  resetButton.onclick = () => {
+    if (resetButton.disabled || location.hash !== '#local-node') return;
+    const {name} = localResetData;
+    openConfirm(resetButton.textContent, `目标节点：${name}。${byId('local-reset-warning').textContent}`, '确认重置', () => {
+      if (!resetButton.disabled && localResetData.name === name) void readLocalReset(true);
+    });
+  };
+
     }
   });
   navigation.addEventListener('keydown', event => {
@@ -4617,6 +4812,9 @@
       if (page === 'settings') leaveSettingsView();
       for (const dialog of document.querySelectorAll('dialog[open]:not(#first-login-dialog)')) {
         if (dialog.querySelector('form:not([method="dialog"])')) dialog.close();
+    clearTimeout(localResetTimer);
+    if (page === 'local-node') void readLocalReset();
+    else hideLocalResetAddress();
       }
       for (const [key, id] of Object.entries(MODAL_IDS)) {
         const modal = byId(id);
@@ -4738,7 +4936,7 @@
     try {
       const result = await call('/api/v1/traffic?' + query);
       if (!datesDialog.open) return;
-      customTraffic = trafficScope.value === 'legacy' ? result.legacy_daily : result.daily;
+      customTraffic = trafficScope.value === 'relay' ? result.relay_daily : result.daily;
       datesDialog.close();
       setTrafficRange('custom');
     } catch (error) {

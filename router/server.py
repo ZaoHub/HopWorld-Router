@@ -7,6 +7,7 @@ import hmac
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -29,7 +30,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 from router.subscription import MAX_SUBSCRIPTION_BYTES, decode_subscription, encode_subscription, parse_subscription, upstream_node_id, vmess_fields
 from router.probe import HYSTERIA_SCHEMES, LIGHT_CLIENT_SCHEMES, TARGETS, TEST_URL, UnsupportedNode, outbound, probe, probe_light
 from router.local_proxy_discovery import discover
-from router import autostart, incremental_update, runtime_layout, system_update
+from router import autostart, incremental_update, runtime_layout, subscription_reset, system_update
 from router.database_backup import data_lock, snapshot
 from router.components.service import Components
 from router.components.storage import backup_before_migration
@@ -50,12 +51,12 @@ from router.local_node import (
 from router.public_endpoint import detect_public_host, detect_public_ip, direct_address_status, is_ip_host, local_route_address
 from router.ddns import publish_ddns
 from router.acme import (ACME_KEY, CERTIFICATE_PEM, HYSTERIA_CERTIFICATE_NAME, IP_CERTIFICATES_KEY, SHORTLIVED_RENEW_SECONDS,
-                         cert_paths, days_until_expiry,
+                         acme_check_interval, cert_paths, certificate_expiry_alert, days_until_expiry,
                          ensure_ip_certificate, ensure_management_https_certificate, hysteria_local_certificate,
                          import_certificate, ip_certificate_paths, ip_certificate_readiness,
                          management_https_certificate_status, management_https_host, short_acme_error,
                          stage_certificate, sync_certificate,
-                         validate_acme_challenge, validate_acme_email, validate_ip_challenge)
+                         validate_acme_challenge, validate_acme_email, validate_ip_challenge, website_certificate_deployment)
 from router.dns_hints import build_dns_hints
 from router.dns_verify import _lookup_addresses, verify_dns_resolution
 from router.public_urls import build_public_urls
@@ -63,15 +64,17 @@ from router.singbox_service import SingboxService
 from router.hysteria_service import HysteriaService
 from router.independent_core import (
     COMPATIBLE_PUBLISHERS, IndependentCore, PUBLISHERS, profile_credentials, publisher_bind, publisher_core, publisher_ports,
-    render_publisher,
+    publisher_upstream_capabilities, render_publisher,
 )
 from router.xray_service import XrayService
-from router.traffic_history import SAMPLE_SECONDS, TrafficHistory, collect as collect_traffic
+from router.traffic_history import SAMPLE_SECONDS
+from router.network.quality_probe import request_echo as request_exit_echo, target_from_env as exit_echo_target
+from router.operation_history import migrate as migrate_operation_history, save_config
 from router.publisher_traffic import PublisherTraffic, collect as collect_publisher_traffic
 from router.ikev2_service import Ikev2Service, build_mobileconfig, validate_psk, validate_remote_id
 from router.management_access import ManagementAccess
 from router.public_subscription import DEFAULT_PORT as PUBLIC_SUBSCRIPTION_PORT, PublicSubscription
-from router.relay import RelayClient, validate_relay
+from router.relay import RelayClient, frps_metrics, validate_relay
 
 STATIC = Path(__file__).parent / "static"
 MAX_BODY = 16384
@@ -92,6 +95,8 @@ SESSION_COOKIE = 'hopworld_session'
 SESSION_SECONDS = 8 * 3600
 PAGE_HEADERS = {'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}
 
+
+IP_CERTIFICATE_POLL_SECONDS = 900
 
 def _default_acme_settings():
     email = os.environ.get('HOPWORLD_ACME_EMAIL', '').strip()
@@ -204,6 +209,7 @@ class Store:
             db.execute('''CREATE TABLE IF NOT EXISTS certificate_history (
                 id INTEGER PRIMARY KEY, domain TEXT NOT NULL, action TEXT NOT NULL,
                 detail TEXT NOT NULL, timestamp INTEGER NOT NULL)''')
+            migrate_operation_history(db)
             db.execute('BEGIN IMMEDIATE')
             source_columns = {row['name'] for row in db.execute('PRAGMA table_info(sources)')}
             for column, definition in (
@@ -218,7 +224,8 @@ class Store:
             ):
                 if column not in source_columns:
                     db.execute(f'ALTER TABLE sources ADD COLUMN {column} {definition}')
-            db.execute('INSERT OR IGNORE INTO settings VALUES (?, ?)', ('token', secrets.token_urlsafe(32)))
+            for key in ('token', 'local_export_token'):
+                db.execute('INSERT OR IGNORE INTO settings VALUES (?, ?)', (key, secrets.token_urlsafe(32)))
             if db.execute('SELECT 1 FROM settings WHERE key=?', (LOCAL_NODE_KEY,)).fetchone() is None:
                 initial = self.xray.default_settings(os.environ.get('HOPWORLD_PUBLIC_HOST', ''))
                 db.execute('INSERT INTO settings VALUES (?, ?)', (LOCAL_NODE_KEY, json.dumps(initial, ensure_ascii=False)))
@@ -229,8 +236,8 @@ class Store:
                 db.execute('INSERT INTO settings VALUES (?, ?)', (ACME_KEY, json.dumps(_default_acme_settings(), ensure_ascii=False)))
             if db.execute("INSERT OR IGNORE INTO settings VALUES ('upstream_identity_v1', 'true')").rowcount:
                 self._migrate_upstream_ids(db)
-        self.traffic_history = TrafficHistory(self.connect)
         self.publisher_traffic = PublisherTraffic(self.connect)
+        self.relay_traffic = PublisherTraffic(self.connect, relay=True)
         self.security = NetworkSecurity(self)
         self.updates = UpdateCenter(self)
         self.network = Network(self)
@@ -478,10 +485,9 @@ class Store:
     def save_management_access_settings(self, port, https, use_base):
         with self.connect() as db:
             if use_base:
-                db.execute('DELETE FROM settings WHERE key=?', (ACCESS_SETTINGS_KEY,))
+                save_config(db, ACCESS_SETTINGS_KEY, None)
             else:
-                db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
-                           (ACCESS_SETTINGS_KEY, json.dumps({'port': port, 'https': https})))
+                save_config(db, ACCESS_SETTINGS_KEY, {'port': port, 'https': https})
 
     def save_management_settings(self, data):
         if not isinstance(data, dict):
@@ -520,9 +526,9 @@ class Store:
                 db.executemany('INSERT OR REPLACE INTO settings VALUES (?, ?)', rows)
         return {'name': current['name'], 'timezone': timezone, **prefs, **probe_settings}
 
-    def token(self):
+    def token(self, key='token'):
         with self.connect() as db:
-            return db.execute('SELECT value FROM settings WHERE key=?', ('token',)).fetchone()[0]
+            return db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()[0]
 
     def public_subscription_settings(self):
         with self.connect() as db:
@@ -531,11 +537,13 @@ class Store:
 
     def save_public_subscription_settings(self, settings):
         with self.connect() as db:
-            db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (PUBLIC_SUBSCRIPTION_KEY, json.dumps(settings)))
+            save_config(db, PUBLIC_SUBSCRIPTION_KEY, settings)
 
-    def rotate(self, idempotency_key=None):
-        from router.subscription_reset import full_reset
-        return full_reset(self, idempotency_key)
+    def rotate(self):
+        token = secrets.token_urlsafe(32)
+        with self.connect() as db:
+            db.execute('UPDATE settings SET value=? WHERE key=?', (token, 'token'))
+        return token
 
     def local_node_settings(self):
         with self.connect() as db:
@@ -550,7 +558,7 @@ class Store:
 
     def save_local_node_settings(self, settings):
         with self.connect() as db:
-            db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (LOCAL_NODE_KEY, json.dumps(settings, ensure_ascii=False)))
+            save_config(db, LOCAL_NODE_KEY, settings)
 
     def local_link(self, settings=None):
         settings = settings or self.local_node_settings()
@@ -562,14 +570,23 @@ class Store:
         except ValueError:
             return ''
 
+    def _legacy_links(self, settings, profiles):
+        if not settings.get('enabled') or profiles.get('xray-core', {}).get('enabled'):
+            return []
+        link = self.local_link(settings)
+        links = [link] if link else []
+        if link and 'sing-box' not in profiles and settings.get('legacy_singbox_enabled', True):
+            links.extend(self.singbox.links(settings))
+        if ('hysteria2' not in profiles and settings.get('native_hysteria_enabled') and self.xray.running()
+                and (native := self.hysteria.link(settings))):
+            links.append(native)
+        return links
+
     def local_links(self, settings=None):
         with self._local_lock:
             settings = settings or self.local_node_settings()
-            link = self.local_link(settings)
-            links = [link, *self.singbox.links(settings)] if link else []
-            if settings.get('native_hysteria_enabled') and self.xray.running() and (native := self.hysteria.link(settings)):
-                links.append(native)
             profiles = self.independent_profiles()
+            links = self._legacy_links(settings, profiles)
             for profile_id, profile in profiles.items():
                 if profile.get('enabled') and self._independent_links_available(profile):
                     links.extend(self.publisher_runtime(profile_id).links())
@@ -588,12 +605,11 @@ class Store:
 
     def _save_independent_profiles(self, profiles, *, legacy_settings=None, relay_settings=None):
         with self.connect() as db:
-            db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (CORE_PROFILES_KEY, json.dumps(profiles)))
+            save_config(db, CORE_PROFILES_KEY, profiles, per_instance=True)
             if legacy_settings is not None:
-                db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
-                           (LOCAL_NODE_KEY, json.dumps(legacy_settings, ensure_ascii=False)))
+                save_config(db, LOCAL_NODE_KEY, legacy_settings)
             if relay_settings is not None:
-                db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (RELAY_KEY, json.dumps(relay_settings)))
+                save_config(db, RELAY_KEY, relay_settings)
 
     def _legacy_profile(self, core_id, settings):
         flag = LEGACY_CORE_FLAGS.get(core_id)
@@ -733,6 +749,8 @@ class Store:
             service = self.core_runtime(core_id)
             if not service:
                 raise ValueError('此内核没有已生成的配置')
+            if service is self.legacy_core(core_id) and subscription_reset.publishing_blocked(self):
+                raise ValueError('本地网络节点订阅已锁定')
             try:
                 fd = os.open(service.config_path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
                 with os.fdopen(fd, 'rb') as source:
@@ -785,6 +803,13 @@ class Store:
                     endpoints[node_id(link)] = endpoint
             return endpoints
 
+    def publisher_revision(self, profile_id, link):
+        service = self.publisher_runtime(profile_id)
+        try:
+            return (service.pid_path.stat().st_mtime_ns, hashlib.sha256(link.encode()).hexdigest())
+        except OSError:
+            return None
+
     def independent_profile_view(self, core_id, instance=''):
         if not isinstance(core_id, str) or core_id not in PUBLISHERS:
             raise ValueError('内核无效')
@@ -804,6 +829,10 @@ class Store:
         certificate_ip = management.get('host', '') if (management.get('days_left') or 0) > 0 else ''
         if not is_ip_host(certificate_ip):
             certificate_ip = ''
+        ports = publisher_ports(core_id, profile) if profile else {}
+        runtime = self.publisher_runtime(profile_id)
+        listening = bool(profile.get('enabled') and runtime.links()
+                         and runtime.listener_ready(publisher_bind(profile), *runtime.ports()))
         default_mode = 'domain'
         if not certificate_ready and (core_id == 'hysteria2' or certificate_ip):
             default_mode = 'auto_ip'
@@ -820,7 +849,9 @@ class Store:
             'ddns': profile.get('ddns', False), 'address_error': profile.get('address_error', ''),
             'ddns_ipv4': profile.get('ddns_ipv4', ''), 'ddns_ipv6': profile.get('ddns_ipv6', ''),
             'port': profile.get('port', port), 'tuic_port': profile.get('tuic_port'),
-            'quic_protocols': list(publisher_ports(core_id, profile)) if profile and core_id == 'sing-box' else [],
+            'quic_protocols': list(ports) if core_id == 'sing-box' else [],
+            'publication_state': 'listening' if listening else 'saved' if profile else 'draft',
+            'upstream_capabilities': publisher_upstream_capabilities(core_id),
             'public_listener': profile.get('public_listener', False),
             'legacy': bool(legacy),
             'egress': profile.get('egress', ''), 'upstream_id': profile.get('upstream_id', ''),
@@ -937,7 +968,7 @@ class Store:
                         if previous_ready:
                             raise ValueError('新隧道未完成端口注册，已恢复上一次配置')
                 with self.connect() as db:
-                    db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (RELAY_KEY, json.dumps(settings)))
+                    save_config(db, RELAY_KEY, settings)
             except (ValueError, OSError, sqlite3.Error) as exc:
                 self._reconcile_relay(previous, candidates)
                 if isinstance(exc, ValueError):
@@ -976,6 +1007,20 @@ class Store:
                 'installed': os.name != 'nt' and bool(self.relay.locate()), 'running': running,
                 'configured': bool(settings), 'error': self.relay._error,
             }
+
+    def relay_traffic_status(self):
+        settings = self.relay_settings()
+        if not settings.get('enabled'):
+            return []
+        counters = frps_metrics() if self.relay.running() else {}
+        # Bind checkpoints to the configured VPS and the exact proxy name and transport.
+        prefix = f"{settings['server']}:{settings['port']}"
+        readings = []
+        for mapping in settings.get('mappings', []):
+            name, transport = mapping['name'], mapping['transport']
+            readings.append((f'{prefix}/{name}', mapping['core_id'], transport,
+                             mapping.get('public_port', mapping['port']), counters.get((name, transport))))
+        return readings
 
     def relay_log(self):
         with self._local_lock:
@@ -1531,7 +1576,7 @@ class Store:
             domains = {item['host']: item['family'] for item in self.bound_domains()}
             domains[host] = family
             with self.connect() as db:
-                db.execute("INSERT OR REPLACE INTO settings VALUES ('bound_domains', ?)", (json.dumps(domains),))
+                save_config(db, 'bound_domains', domains)
             return self.bound_domains()
 
     def _validate_independent_ddns(self, profile):
@@ -1675,6 +1720,17 @@ class Store:
             row = db.execute('SELECT value FROM settings WHERE key=?', (IP_CERTIFICATES_KEY,)).fetchone()
         return json.loads(row['value']) if row else {}
 
+    def ip_certificate_status(self):
+        records = self.ip_certificates()
+        now = int(time.time())
+        for record in records.values():
+            expiry = record.get('expires')
+            record['expiry_alert'] = certificate_expiry_alert(expiry - now if expiry else None)
+            record['next_check'] = (max(record.get('last_check', now) + IP_CERTIFICATE_POLL_SECONDS,
+                                        record.get('retry_at', 0)) if record.get('enabled') else None)
+            record['deployment_status'] = 'issued' if expiry and expiry > now else 'unavailable'
+        return records
+
     def _save_ip_certificate(self, family, record):
         certificates = self.ip_certificates()
         certificates[family] = record
@@ -1694,7 +1750,7 @@ class Store:
             result['address'] = self._detect_direct_public_ip(version)
         except ValueError as error:
             result['address_error'] = str(error)
-        certificate = self.ip_certificates().get(family)
+        certificate = self.ip_certificate_status().get(family)
         if certificate:
             result['certificate'] = certificate
         return result
@@ -1746,6 +1802,14 @@ class Store:
             self._save_ip_certificate(family, updated)
             return updated
 
+    def _record_expiry_alert(self, host, previous, seconds):
+        alert = certificate_expiry_alert(seconds)
+        if alert and alert != previous:
+            message = '证书已到期' if alert == 'expired' else '证书将在 48 小时内到期'
+            logging.getLogger(__name__).error('%s: %s', host, message)
+            self.record_certificate_event(host, '证书到期告警', message)
+        return alert
+
     def sync_managed_ip_certificates(self):
         with self._hysteria_ip_lock:
             for family, previous in self.ip_certificates().items():
@@ -1753,6 +1817,10 @@ class Store:
                     continue
                 now = int(time.time())
                 if previous.get('retry_at', 0) > now:
+                    alert = self._record_expiry_alert(previous['address'], previous.get('expiry_alert'),
+                                                      previous['expires'] - now if previous.get('expires') else None)
+                    if alert != previous.get('expiry_alert'):
+                        self._save_ip_certificate(family, {**previous, 'expiry_alert': alert})
                     continue
                 try:
                     address = self._ip_certificate_target(self._ip_certificate_version(family),
@@ -1768,8 +1836,25 @@ class Store:
                     failures = previous.get('failures', 0) + 1
                     updated = {**previous, 'error': error, 'last_check': now, 'failures': failures,
                                'retry_at': now + min(6 * 3600, 900 * 2 ** min(failures - 1, 5))}
+                updated['expiry_alert'] = self._record_expiry_alert(
+                    updated['address'], previous.get('expiry_alert'),
+                    updated['expires'] - now if updated.get('expires') else None)
                 if updated != previous:
                     self._save_ip_certificate(family, updated)
+
+    def monitor_management_certificate(self):
+        status = management_https_certificate_status(self.data_dir)
+        if not status.get('host') or not is_ip_host(status['host']):
+            return
+        host, days = status['host'], status.get('days_left')
+        key = 'management_certificate_expiry:' + host
+        with self.connect() as db:
+            row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+            previous = row[0] if row else ''
+        alert = self._record_expiry_alert(host, previous, days * 86400 if days is not None else None)
+        if alert != previous:
+            with self.connect() as db:
+                db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (key, alert))
 
     def stop_core(self, core_id, instance=''):
         if not isinstance(core_id, str) or core_id not in PUBLISHERS:
@@ -1855,6 +1940,8 @@ class Store:
             }
 
     def _start_quic(self, settings):
+        if subscription_reset.publishing_blocked(self):
+            return
         certificate = self._quic_certificate(settings)
         profiles = self.independent_profiles()
         if 'sing-box' not in profiles:
@@ -1943,20 +2030,38 @@ class Store:
             published[identifier] = parts._replace(fragment=quote(title))
         return local, endpoints, {identifier: parts.geturl() for identifier, parts in published.items()}
 
+    def local_export(self, candidate):
+        with self._local_lock:
+            if not hmac.compare_digest(candidate.encode(), self.token('local_export_token').encode()):
+                return 404, 'Not found'
+            if subscription_reset.publishing_blocked(self):
+                return 503, 'Subscription reset in progress'
+            with self.connect() as db:
+                disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
+            links = self._legacy_links(self.local_node_settings(), self.independent_profiles())
+            links = [link for link in links if node_id(link) not in disabled]
+            return 200, encode_subscription(links) if links else ''
+
     def subscription(self):
-        try:
-            self.sync_public_endpoint(force=True)
-        except ValueError:
-            pass
-        with self.connect() as db:
-            upstreams = self._upstream_nodes(db)
-            disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
-        local, _, published = self._local_publication()
-        local_uris = set(local.values()) | set(published.values())
-        links = [link for identifier, (link, _) in upstreams.items() if identifier not in disabled and link not in local_uris]
-        links.extend(link for identifier, link in published.items() if identifier not in disabled)
-        links = list(dict.fromkeys(links))
-        return encode_subscription(links) if links else ''
+        with self._local_lock:
+            blocked = subscription_reset.publishing_blocked(self)
+            if not blocked:
+                try:
+                    self.sync_public_endpoint(force=True)
+                except ValueError:
+                    pass
+            with self.connect() as db:
+                upstreams = self._upstream_nodes(db)
+                disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
+            local, independent, published = self._local_publication()
+            local_uris = set(local.values()) | set(published.values())
+            # Imported copies can have a different display name but the same credentials.
+            if blocked:
+                disabled.update(upstream_node_id(link) for key, link in local.items() if key not in independent)
+            links = [link for identifier, (link, _) in upstreams.items() if identifier not in disabled and link not in local_uris]
+            links.extend(link for identifier, link in published.items()
+                         if identifier not in disabled and (not blocked or identifier in independent))
+            return encode_subscription(list(dict.fromkeys(links))) if links else ''
 
     def add_manual(self, content):
         if not isinstance(content, str): raise ValueError('节点内容无效')
@@ -1997,7 +2102,7 @@ class Store:
                     groups.update(upstreams.pop(upstream)[1])
         return upstreams | local, independent
 
-    def nodes(self):
+    def nodes(self, *, with_publication_status=False):
         with self.connect() as db:
             upstreams = self._upstream_nodes(db)
             disabled = {row['id'] for row in db.execute('SELECT id FROM disabled_nodes')}
@@ -2022,7 +2127,17 @@ class Store:
                 node['export_formats'] = EXPORT_FORMATS.get(node['protocol'], ())
                 node.update(independent.get(identifier, {}))
                 if node.get('core_id'):
-                    node['security'] = self.security.publisher_status(node.get('profile_id', node['core_id']))
+                    profile_id = node.get('profile_id', node['core_id'])
+                    node['security'] = self.security.publisher_status(profile_id)
+                    if with_publication_status:
+                        port = node['port']
+                        protocol = node['protocol']
+                        listen_tcp = [port] if protocol in ('vless', 'ss') else []
+                        listen_udp = [port] if protocol in ('hysteria2', 'tuic', 'ss') else []
+                        bind = node.get('bind')
+                        listener = bind and self.publisher_runtime(profile_id).listener_ready(bind, listen_tcp, listen_udp)
+                        node['publication_state'] = 'listening' if listener else 'saved'
+                        node['_publication_revision'] = self.publisher_revision(profile_id, link)
             elif identifier in names:
                 node.update(title=names[identifier], custom_name=names[identifier])
             result.append(node)
@@ -2045,11 +2160,22 @@ class Store:
                 raise ValueError('订阅组无效')
             selected_groups = allowed if groups is None else set(groups)
             selected = {identifier for identifier, (_, memberships) in entries.items() if selected_groups.intersection(memberships)}
-        return {identifier: (link, independent.get(identifier, {}).get('core_id'))
-                for identifier, (link, _) in entries.items() if identifier in selected}
+        specs = {}
+        for identifier, (link, _) in entries.items():
+            if identifier not in selected:
+                continue
+            node = independent.get(identifier, {})
+            core = node.get('core_id')
+            revision = self.publisher_revision(node.get('profile_id', core), link) if core else None
+            specs[identifier] = (link, core, revision)
+        return specs
 
     def node_link(self, identifier, *, local_only=False):
-        return self.node_probe_spec(identifier, local_only=local_only)[0]
+        with self._local_lock:
+            link, core_id = self.node_probe_spec(identifier, local_only=local_only)
+            if local_only and not core_id and subscription_reset.publishing_blocked(self):
+                raise ValueError('本地网络节点订阅已锁定')
+            return link
 
     def node_probe_spec(self, identifier, *, local_only=False):
         if not local_only:
@@ -2168,6 +2294,8 @@ class Store:
 
     def sync_public_endpoint(self, force=False):
         with self._local_lock:
+            if subscription_reset.publishing_blocked(self):
+                return False
             settings = self.local_node_settings()
             if not settings.get('enabled'):
                 return False
@@ -2239,6 +2367,8 @@ class Store:
     def reconcile_egress_pool(self):
         with self._local_lock:
             self.restore_independent_cores(fixed_only=True)
+            if subscription_reset.publishing_blocked(self):
+                return
             settings = self.local_node_settings()
             if not settings.get('enabled') or settings.get('egress_mode') not in ('auto', 'fixed'):
                 return
@@ -2260,6 +2390,8 @@ class Store:
 
     def configure_local_node(self, *args, **kwargs):
         with self._local_lock:
+            if subscription_reset.publishing_blocked(self):
+                raise ValueError('本地订阅重置或恢复中，暂不能调整入口')
             return self._configure_local_node(*args, **kwargs)
 
     def _configure_local_node(self, enabled, public_host=None, port=None, name=None,
@@ -2372,7 +2504,7 @@ class Store:
             self.xray.apply(settings)
             self._start_quic(settings)
             self.save_local_node_settings(settings)
-        view = self.xray.public_view(settings)
+        view = self._local_xray_view(settings)
         view['quic'] = self._legacy_singbox_view(settings)
         view['native_hysteria'] = self.hysteria.public_view(settings)
         if acme_enabled is not None or acme_email is not None or acme_challenge is not None:
@@ -2453,28 +2585,25 @@ class Store:
                 raise ValueError('未找到 sing-box，请在服务器安装已验证版本后重新检测')
             settings = self.local_node_settings()
             self._start_quic(settings)
-            view = self.xray.public_view(settings)
+            view = self._local_xray_view(settings)
             view['quic'] = self._legacy_singbox_view(settings)
             return view
 
-    def local_node_status(self):
-        settings = self.local_node_settings()
+    def _local_xray_view(self, settings):
         view = self.xray.public_view(settings)
+        if subscription_reset.publishing_blocked(self):
+            view['link'] = ''
+        return view
+
+    def local_node_status(self):
+        with self._local_lock:
+            settings = self.local_node_settings()
+            view = self._local_xray_view(settings)
         view['quic'] = self._legacy_singbox_view(settings)
         view['native_hysteria'] = self.hysteria.public_view(settings)
         view['independent_endpoints'] = list(self.independent_endpoints().values())
         view['legacy_singbox_enabled'] = bool(settings.get('legacy_singbox_enabled', settings.get('enabled')))
         return self.attach_dns_hints(view, settings)
-
-    def local_traffic_status(self):
-        with self._local_lock:
-            settings = self.local_node_settings()
-            if not settings.get('enabled'):
-                return {'state': 'inactive'}
-            if not self.xray.running():
-                return {'state': 'stopped'}
-            traffic = self.xray.node_traffic()
-            return {'state': 'ok', **traffic} if traffic is not None else {'state': 'unavailable'}
 
     def publisher_traffic_status(self):
         publishers = []
@@ -2524,7 +2653,7 @@ class Store:
 
     def save_acme_settings(self, settings):
         with self.connect() as db:
-            db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (ACME_KEY, json.dumps(settings, ensure_ascii=False)))
+            save_config(db, ACME_KEY, settings)
 
     def record_certificate_event(self, domain, action, detail):
         with self.connect() as db:
@@ -2591,6 +2720,12 @@ class Store:
             'email': settings.get('email') or '',
             'domain': settings.get('domain') or '',
             'days_left': days_left,
+            'expiry_alert': certificate_expiry_alert(live * 86400 if live is not None else None),
+            'last_check': settings.get('last_check'),
+            'next_check': (settings['last_check'] + acme_check_interval()
+                           if settings.get('last_check') and enabled and settings.get('source') != 'manual' else None),
+            'deployment_status': 'issued' if live is not None and live > 0 else 'unavailable',
+            'website_deployment': website_certificate_deployment(self.data_dir, domain),
             'cert_path': cert_path,
             'key_path': settings.get('key_path') or '',
             'error': error,
@@ -2670,7 +2805,17 @@ class Store:
 
     def sync_acme_certificate(self):
         with self._local_lock:
-            return self._sync_acme_certificate()
+            try:
+                return self._sync_acme_certificate()
+            finally:
+                settings = self.acme_settings()
+                if settings.get('enabled'):
+                    days = days_until_expiry(settings.get('cert_path') or '')
+                    settings['expiry_alert'] = self._record_expiry_alert(
+                        settings.get('domain') or settings.get('bound_domain') or '',
+                        settings.get('expiry_alert'), days * 86400 if days is not None else None)
+                    settings['last_check'] = int(time.time())
+                    self.save_acme_settings(settings)
 
     def renew_acme_certificate(self, expected):
         with self._local_lock:
@@ -2770,7 +2915,7 @@ class Store:
 
     def save_ikev2_settings(self, settings):
         with self.connect() as db:
-            db.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)', (IKEV2_KEY, json.dumps(settings, ensure_ascii=False)))
+            save_config(db, IKEV2_KEY, settings)
 
     def configure_ikev2(self, enabled, public_host=None, remote_id=None, rotate_psk=False, psk=None):
         if not isinstance(enabled, bool):
@@ -2832,7 +2977,7 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
     jobs_lock = threading.Lock()
     cancellations = {'update': threading.Event(), 'probe': threading.Event()}
 
-    def probe_node(spec, target, mode):
+    def probe_node(spec, target, mode, verify_exit=None):
         link, core_id = spec
         scheme = urlsplit(link).scheme
         if mode == 'light' and scheme in LIGHT_CLIENT_SCHEMES:
@@ -2843,7 +2988,8 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     return result
         if core_id:
             binary = core_client_binary(store.data_dir, core_id, store.independent[core_id].locate())
-            return probe(link, target=target, core=core_id, client_binary=binary)
+            options = {'request': verify_exit} if verify_exit else {}
+            return probe(link, target=target, core=core_id, client_binary=binary, **options)
         if scheme in HYSTERIA_SCHEMES:
             binary = store.hysteria.locate()
             if binary and shutil.which(binary):
@@ -2898,7 +3044,10 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                             probe_results[item] = {'status': 'testing', 'detail': '正在测试', **metadata}
                             jobs[kind]['active'][item] = position
                             owns_probe = True
-                        result = probe_node(items[item], target, mode)
+                        link, core, revision = items[item]
+                        result = probe_node((link, core), target, mode)
+                        if revision is not None:
+                            result.update(publication_revision=revision, observed_at=time.monotonic())
                 except Exception:
                     result = {'status': 'failed', 'detail': '测试失败'}
                 failed = result['status'] != 'ok'
@@ -2927,17 +3076,48 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
         threading.Thread(target=worker, daemon=True).start()
 
 
-    def start_probe(identifier, target='google', mode='full'):
+    def start_probe(identifier, target='google', mode='full', expected_exit_ip=None):
         if not isinstance(identifier, str): raise ValueError('节点不存在')
         metadata = probe_metadata(mode, target)
-        spec = store.node_probe_spec(identifier)
+        spec = store.node_probe_spec(identifier, local_only=True) if expected_exit_ip is not None else store.node_probe_spec(identifier)
+        _, endpoints, _ = store._local_publication() if spec[1] else (None, {}, None)
+        endpoint = endpoints.get(identifier)
+        revision = store.publisher_revision(endpoint.get('profile_id', endpoint['core_id']), spec[0]) if endpoint else None
+        verify_exit = None
+        if expected_exit_ip is not None:
+            if not isinstance(expected_exit_ip, str) or not endpoint:
+                raise ValueError('请选择独立发布节点并填写预期公网出口 IP')
+            try:
+                expected = ipaddress.ip_address(expected_exit_ip)
+            except ValueError:
+                raise ValueError('预期出口需要有效的公网 IP') from None
+            echo = exit_echo_target()
+            if not expected.is_global or expected.is_multicast or getattr(expected, 'scope_id', None):
+                raise ValueError('预期出口需要有效的公网 IP')
+            if not echo or expected.version != ipaddress.ip_address(echo[1]).version:
+                raise ValueError('请先配置同地址族的出口回显服务')
+            metadata = {'mode': 'full', 'target': '出口验证'}
+            mode = 'full'
+
+            def verify_exit(port, timeout):
+                result = request_exit_echo(port, timeout, echo, lambda _elapsed: None)
+                observed = result.get('observed_ip')
+                if not observed:
+                    return {'status': 'failed', 'detail': '未获得可信的出口 IP'}
+                matched = observed == str(expected)
+                return {'status': 'ok' if matched else 'failed', 'latency_ms': result['rtt_ms'],
+                        'handshake_verified': True, 'egress_verified': matched,
+                        'detail': f'实际出口 {observed}' + ('' if matched else '，与预期不符')}
+
         with probe_lock:
             if probe_results.get(identifier, {}).get('status') == 'testing': raise ValueError('节点正在测试')
             if not probe_slots.acquire(blocking=False): raise ValueError('测试任务已满')
             probe_results[identifier] = {'status': 'testing', 'detail': '正在测试', **metadata}
         def worker():
             try:
-                result = probe_node(spec, target, mode)
+                result = probe_node(spec, target, mode, verify_exit)
+                if revision is not None:
+                    result.update(publication_revision=revision, observed_at=time.monotonic())
             except Exception:
                 result = {'status': 'failed', 'detail': '测试失败'}
             finally:
@@ -2955,10 +3135,24 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
             self.wfile.write(data)
 
         def reply_headers(self, status, length, content_type, headers=None):
+            audit = getattr(self, 'operation_audit', None)
+            self.operation_audit = None
+            if audit:
+                actor, target = audit
+                if status >= 400 and target != '/login':
+                    target = 'management'
+                try:
+                    with store.connect() as db:
+                        db.execute('INSERT INTO audit_events(actor,operation,target,status,created_at) VALUES (?,?,?,?,?)',
+                                   (actor, self.command, target, status, int(time.time())))
+                        db.execute('DELETE FROM audit_events WHERE id <= last_insert_rowid() - 10000')
+                except sqlite3.Error:
+                    logging.getLogger(__name__).warning('无法写入管理操作审计')
             self.send_response(status)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(length))
-            self.send_header('Cache-Control', 'no-store')
+            if not headers or 'Cache-Control' not in headers:
+                self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
             for key, value in (headers or {}).items(): self.send_header(key, value)
@@ -3102,11 +3296,13 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
         def sign_in(self, data):
             with account_lock:
                 account = self.admin_account()
+                self.operation_audit = ('anonymous', '/login')
                 if not self.credentials_match(data.get('username'), data.get('password'), account):
                     return self.json(401, {'error': '账号或密码不正确'})
                 initial = self.needs_initial_password(account)
                 if initial and not self.local_initialization():
                     return self.json(403, {'error': '请通过本机地址或 SSH 隧道完成首次登录'})
+                self.operation_audit = (account[0], '/login')
                 return self.create_session(initial=initial)
 
         def complete_initial_password(self, data):
@@ -3177,6 +3373,10 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 except sqlite3.Error:
                     return self.json(503, {'status': 'unavailable'})
                 return self.reply(200, '{"status":"ok"}', headers={'X-HopWorld-Instance': instance})
+            if path.startswith('/s/local/'):
+                status, body = store.local_export(path.removeprefix('/s/local/'))
+                return self.reply(status, body, 'text/plain; charset=utf-8',
+                                  {'Cache-Control': 'no-store, private'} if status == 200 else None)
             if path.startswith('/s/'):
                 rest = path.removeprefix('/s/')
                 if '/' in rest:
@@ -3185,9 +3385,6 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     candidate, sub = rest, ''
                 if not hmac.compare_digest(candidate.encode(), store.token().encode()):
                     return self.reply(404, 'Not found', 'text/plain; charset=utf-8')
-                from router.subscription_reset import publishing_blocked
-                if publishing_blocked(store):
-                    return self.reply(503, 'Subscription reset in progress', 'text/plain; charset=utf-8')
                 if sub == 'ikev2.mobileconfig':
                     try:
                         blob = build_mobileconfig(store.ikev2_settings(), store.ikev2.data_dir)
@@ -3225,6 +3422,22 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 except ValueError as exc:
                     return self.json(404, {'error': str(exc)})
                 return self.json(200, view) if view is not None else self.json(404, {'error': '请求不存在'})
+            if path == '/api/local-node/reset':
+                base = public_subscription.view()['base'] if public_subscription else ''
+                address = build_public_urls(store, subscription_base=base)['subscription_url']
+                base = address.rpartition('/s/')[0]
+                current = subscription_reset.state(store)
+                fields = ('phase', 'generation', 'operation_id', 'started', 'finished', 'retries',
+                          'revocation_committed', 'instances', 'reason')
+                view = {
+                    'task': {key: current[key] for key in fields if key in current},
+                    'name': store.local_node_settings().get('name') or DEFAULT_NODE_NAME,
+                }
+                if current.get('phase') == subscription_reset.SUCCEEDED:
+                    token = store.token('local_export_token')
+                    if subscription_reset.state(store) == current:
+                        view['url'] = f"{base}/s/local/{token}"
+                return self.json(200, view)
             if store.components.matches(path):
                 return store.components.handle(self, path)
             if path == '/api/v1/system':
@@ -3342,13 +3555,27 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 sources = store.sources()
                 for source in sources:
                     source['count'] = len(json.loads(source.pop('links')))
-                nodes = store.nodes()
+                nodes = store.nodes(with_publication_status=True)
                 with jobs_lock:
                     job_status = {key: dict(value) for key, value in jobs.items()}
                     if 'active' in job_status['probe']:
                         job_status['probe']['active'] = job_status['probe']['active'].copy()
                     with probe_lock:
-                        for node in nodes: node['probe'] = probe_results.get(node['id'])
+                        for node in nodes:
+                            current = node.pop('_publication_revision', None)
+                            result = probe_results.get(node['id'])
+                            if result and node.get('core_id'):
+                                result = dict(result)
+                                revision = result.pop('publication_revision', None)
+                                observed = result.pop('observed_at', 0)
+                                if revision is not None and time.monotonic() - observed <= 300 and revision == current:
+                                    if result.get('egress_verified'):
+                                        node['publication_state'] = 'egress'
+                                    elif result.get('status') == 'ok' or result.get('handshake_verified'):
+                                        node['publication_state'] = 'handshake'
+                                elif revision is not None:
+                                    result = None
+                            node['probe'] = result
                 last = job_status['probe']
                 if not last['running'] and last.get('target'):
                     def rank(node):
@@ -3384,13 +3611,11 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                     'local_node': store.local_node_status(),
                     'acme': acme,
                     'bound_domains': store.bound_domains(),
-                    'ip_certificates': store.ip_certificates(),
+                    'ip_certificates': store.ip_certificate_status(),
                     'ikev2': store.ikev2_status(),
                 })
             if path == '/api/local/auto-status':
                 return self.json(200, store.auto_observation_status())
-            if path == '/api/local/traffic':
-                return self.json(200, store.local_traffic_status())
             if path == '/api/v1/traffic':
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 if 'start' in query or 'end' in query:
@@ -3399,10 +3624,10 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                         daily = store.publisher_traffic.daily_range(start, end)
                     except ValueError as exc:
                         return self.json(400, {'error': str(exc)})
-                    return self.json(200, {'daily': daily, 'legacy_daily': store.traffic_history.daily_range(start, end)})
+                    return self.json(200, {'daily': daily, 'relay_daily': store.relay_traffic.daily_range(start, end)})
                 detailed = query.get('dashboard') == ['1']
                 view = store.publisher_traffic.snapshot(dashboard=detailed)
-                view['legacy'] = store.traffic_history.snapshot(dashboard=detailed)
+                view['relay'] = store.relay_traffic.snapshot(dashboard=True) if detailed else None
                 return self.json(200, view)
             if path == '/api/system/update':
                 status = dict(store.updates.project_status())
@@ -3509,7 +3734,12 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
             if path.startswith('/api/v1/net'):
                 return store.network.handle(self)
             initial_paths = ('/api/v1/management/initial-password', '/logout')
-            if path != '/login' and not self.authorized(allow_initial=path in initial_paths): return
+            if path != '/login':
+                if not self.authorized(allow_initial=path in initial_paths):
+                    return
+                target = ('/api/v1/components' if store.components.matches(path)
+                          else SECURITY_API if path.startswith(SECURITY_API) else path)
+                self.operation_audit = (self.admin_account()[0], target[:120])
             # Same-origin CSRF check: browser Origin must match this request's Host.
             origin = self.headers.get('Origin', '')
             host = self.headers.get('Host', '')
@@ -3590,11 +3820,13 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 elif path == '/api/refresh': store.refresh(int(data['id']))
                 elif path == '/api/delete':
                     if not store.delete(int(data['id'])): raise ValueError('订阅不存在')
-                elif path == '/api/rotate':
-                    keys = self.headers.get_all('Idempotency-Key') or []
-                    if len(keys) > 1 or (keys and not re.fullmatch(r'[!-~]{1,128}', keys[0])):
+                elif path == '/api/local-node/reset':
+                    keys = self.headers.get_all('Idempotency-Key', [])
+                    if len(keys) != 1 or not re.fullmatch(r'[!-~]{1,128}', keys[0]):
                         raise ValueError('需要有效的 Idempotency-Key')
-                    store.rotate(keys[0] if keys else None)
+                    return self.json(200, subscription_reset.full_reset(store, keys[0]))
+                elif path == '/api/rotate':
+                    store.rotate()
                     return self.json(200, {'ok': True})
                 elif path == '/api/v1/relay':
                     return self.json(200, store.configure_relay(data))
@@ -3604,7 +3836,8 @@ def make_handler(store, password, public_subscription=None, *, request_restart=N
                 elif path == '/api/node': store.set_node_enabled(data.get('id'), data.get('enabled'))
                 elif path == '/api/v1/nodes/name': store.set_upstream_name(data.get('id'), data.get('name'))
                 elif path == '/api/probe':
-                    start_probe(data.get('id'), data.get('target', store.probe_target()), data.get('mode', 'full'))
+                    start_probe(data.get('id'), data.get('target', store.probe_target()), data.get('mode', 'full'),
+                                data.get('expected_exit_ip'))
                 elif path == '/api/local/discover':
                     ports = data.get('ports')
                     return self.json(200, {'proxies': discover() if ports is None else discover(ports)})
@@ -3912,22 +4145,23 @@ def serve(data_dir, *, allow_restart=False):
     management = ManagementAccess(store, server)
     management.restore()
     public_subscription.restore(server.RequestHandlerClass)
-    threading.Thread(target=collect_traffic, args=(store.traffic_history, store.local_traffic_status, stopped), daemon=True).start()
     threading.Thread(target=collect_publisher_traffic,
                      args=(store.publisher_traffic, store.publisher_traffic_status, stopped, SAMPLE_SECONDS), daemon=True).start()
     quality_thread = threading.Thread(target=store.network.quality.run, args=(stopped,), daemon=True)
     quality_thread.start()
+    threading.Thread(target=collect_publisher_traffic,
+                     args=(store.relay_traffic, store.relay_traffic_status, stopped, SAMPLE_SECONDS), daemon=True).start()
 
     def restore_background():
-        from router.subscription_reset import resume_pending
         try:
-            resume_pending(store)
+            with store._local_lock:
+                pending = subscription_reset.publishing_blocked(store)
+                if not pending:
+                    store.restore_local_node()
+            if pending:
+                subscription_reset.resume_pending(store)
         except (OSError, ValueError, sqlite3.Error) as exc:
-            print(f'订阅重置恢复未完成: {exc}', flush=True)
-        try:
-            store.restore_local_node()
-        except ValueError as exc:
-            print(f'本地网络节点未启动: {exc}', flush=True)
+            print(f'本地网络节点恢复未完成: {type(exc).__name__}', flush=True)
         store.restore_independent_cores()
         try:
             store.sync_public_endpoint()
@@ -4016,7 +4250,7 @@ def serve(data_dir, *, allow_restart=False):
     threading.Thread(target=public_host_loop, daemon=True).start()
 
     def acme_loop():
-        interval = max(3600, int(os.environ.get('HOPWORLD_ACME_CHECK_SECONDS', '21600')))
+        interval = acme_check_interval()
         while not stopped.wait(interval):
             try:
                 store.sync_acme_certificate()
@@ -4032,10 +4266,11 @@ def serve(data_dir, *, allow_restart=False):
                 store.sync_managed_ip_certificates()
                 store.sync_hysteria_ip_certificate()
                 store.sync_management_ip_core_certificates()
+                store.monitor_management_certificate()
                 public_subscription.sync_ip_binding(handler)
             except sqlite3.Error:
                 print('无法更新 Hysteria 2 公网 IP 证书状态', flush=True)
-            delay = 900
+            delay = IP_CERTIFICATE_POLL_SECONDS
 
     threading.Thread(target=ip_acme_loop, daemon=True).start()
     print(f'HopWorld Router: {management.address()}', flush=True)

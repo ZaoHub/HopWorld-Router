@@ -1,0 +1,21 @@
+id,priority,name,expected,status,evidence,tester,tested_at,notes
+P0-01,P0,干净主机安装,全新系统安装后服务和Web可运行,PENDING,2026-12-03-server.md,Codex,2026-12-03,生产 1.0.7 已安装，systemd 与本机、公网就绪通过。待用第 1 项构建在干净主机复验。
+P0-02,P0,单管理员认证,未授权请求被拒且敏感信息不可见,PASS,2026-12-03-isolated.md,Codex,2026-12-03,管理 API 授权测试通过。生产 1.0.7 从外网访问管理接口、备份、证书及节点导出均为 HTTP 401。
+P0-03,P0,六核心独立运行,单独启停互不影响,PASS,2026-12-03-isolated.md,Codex,2026-12-03,锁定六内核独立启停与 TCP/UDP 回环通过。生产 1.0.7 的六核进程均实际持有发布端口。
+P0-04,P0,统一域名DNS,A/AAAA正确指向VPS而非家宽,PENDING,2026-12-03-server.md,Codex,2026-12-03,本次主机使用公网 IP 直连。待真实家庭 Router 与 VPS 的统一域名 A/AAAA 核对。
+P0-05,P0,TCP公网节点,异地客户端认证、TLS及代理成功,PENDING,2026-12-03-server.md,Codex,2026-12-03,生产公网 IPv4 直连经 VLESS Reality 和两种 Shadowsocks 客户端请求 HTTPS 通过。待统一域名与 VPS 中转。
+P0-06,P0,QUIC公网节点,异地UDP/QUIC握手、代理认证成功,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,生产公网 IPv4 四条 QUIC 入口的认证代理请求通过。待统一域名、VPS 转发与蜂窝网络。
+P0-07,P0,UDP业务代理,真实UDP业务穿越上游代理,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,本机 UDP 业务通过。待真实远程上游。
+P0-08,P0,家庭无公网入站,CGNAT下VPS TCP/UDP反向链正常,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,真实 frps/frpc 回环已通过。当前主机无运行中的 FRP，待家庭 CGNAT 拓扑。
+P0-09,P0,出口IP一致,最终IP匹配指定上游远程代理,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,生产六个发布实例均为直连。待受控出口回显服务和授权固定上游。
+P0-10,P0,禁止直连回退,断开上游后TCP/UDP均阻断,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,固定 SOCKS5 回环已通过 TCP/UDP 断开阻断。待真实远程上游断开后异地验证。
+P0-11,P0,订阅导入更新,解析、更新及覆盖设置保存,PENDING,2026-12-03-server.md,Codex,2026-12-03,订阅管理回归已覆盖解析、启停及更新。生产当前无订阅源，待真实订阅与出站。
+P0-12,P0,发布节点导出,第三方客户端导入且真实可用,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,原生客户端使用已发布配置回环通过。待异地第三方客户端导入。
+P0-13,P0,自动证书续签,ACME测试环境续签与重新加载,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,模拟续签和重新加载通过。生产 Router ACME 未启用，待真实 staging DNS-01。
+P0-14,P0,隧道重连恢复,两端重启后公网映射自动恢复,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,FRP 两端进程恢复通过。待两台实机重启。
+P0-15,P0,基础流量统计,上传下载正确且历史跨重启,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,FRP 双向计数与跨重启测试已通过回环，生产六核有双向业务历史。待上线新版采集并复验真实中转。
+P0-16,P0,TCP/UDP端口冲突,发现冲突并拒绝部署,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,FRP UDP 端口冲突和 TCP 控制端口冲突已覆盖。待完整主机环境复验。
+P0-17,P0,故障配置回滚,错误变更自动恢复上版,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,FRP 令牌与映射故障恢复通过。待发布配置与主机回滚纳入集成验收。
+P0-18,P0,管理面安全,公网不可直接访问敏感API,PENDING,2026-12-03-server.md,Codex,2026-12-03,生产 TCP 8080 外网连接被复位，公开 HTTPS 管理接口未授权返回 401，已观测的内核 TCP 统计监听限于回环。待第 1 项构建上线后复验。
+P0-19,P0,隧道故障阻断,断隧道失败且不绕至家宽,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,隔离环境断 FRP 即关闭远端监听。待 CGNAT 拓扑故障验证。
+P0-20,P0,核心配置兼容,六个锁版本通过验证及E2E,PENDING,2026-12-03-isolated.md,Codex,2026-12-03,锁定版本 IPv4 回环通过。生产 1.0.7 未部署版本锁，macOS 双栈 Mihomo UDP 待复验。

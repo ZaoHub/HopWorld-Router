@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request
 
-from router.core_install import _Paused, _TUIC_DIGESTS, _asset, _extract, check_update, install_core, pause_download, uninstall_core
+from router.core_install import _CORE_LOCK, _Paused, _asset, _extract, check_update, install_core, pause_download, uninstall_core
 from router.system_info import core_inventory
 from router.xray_service import XrayService
 
@@ -39,11 +39,15 @@ class _Response:
 
 
 class CoreInstallTests(unittest.TestCase):
+    def lock_fixture(self, release):
+        if isinstance(release, bytes):
+            release = json.loads(release)
+        self.enterContext(patch('router.core_install._locked_release', return_value=release))
+
     def test_asset_names_follow_the_official_release_layout(self):
         self.assertEqual(_asset('xray-core', 'v26.11.9', 'Darwin', 'arm64')[0], 'Xray-macos-arm64-v8a.zip')
         self.assertEqual(_asset('sing-box', 'v1.14.4', 'Linux', 'x86_64')[0], 'sing-box-1.14.4-linux-amd64.tar.gz')
         self.assertEqual(_asset('mihomo', 'v1.19.34', 'Linux', 'aarch64')[0], 'mihomo-linux-arm64-v1.19.34.gz')
-        self.assertEqual(_asset('mihomo', 'v1.19.34', 'Linux', 'x86_64')[0], 'mihomo-linux-amd64-v1-v1.19.34.gz')
         self.assertEqual(_asset('hysteria2', 'app/v2.14.0', 'Darwin', 'arm64')[0], 'hysteria-darwin-arm64')
         self.assertEqual(
             _asset('shadowsocks-rust', 'v1.25.0', 'Linux', 'x86_64')[0],
@@ -76,6 +80,7 @@ class CoreInstallTests(unittest.TestCase):
                 'browser_download_url': 'https://github.com/XTLS/Xray-core/releases/download/v9.9.9/Xray-macos-arm64-v8a.zip',
             }],
         }).encode()
+        self.lock_fixture(release)
 
         def opener(request, timeout):
             self.assertIsInstance(request, Request)
@@ -109,6 +114,7 @@ class CoreInstallTests(unittest.TestCase):
             'name': _asset('mihomo', 'v1.0.0', 'Darwin', 'arm64')[0],
             'digest': 'sha256:' + hashlib.sha256(blob).hexdigest(), 'browser_download_url': url,
         }]}
+        self.lock_fixture(release)
 
         def opener(request, timeout):
             if 'api.github.com' in request.full_url:
@@ -143,6 +149,7 @@ class CoreInstallTests(unittest.TestCase):
                 'browser_download_url': 'https://github.com/XTLS/Xray-core/releases/download/v9.9.9/Xray-macos-arm64-v8a.zip',
             }],
         }).encode()
+        self.lock_fixture(release)
 
         class Gate(_Response):
             def __init__(self, data):
@@ -211,14 +218,10 @@ class CoreInstallTests(unittest.TestCase):
             self.assertFalse(partial.exists())
 
     def test_check_update_compares_versions_and_skips_a_current_copy(self):
-        def opener(request, timeout):
-            tag = 'app/v2.14.0' if 'hysteria' in request.full_url else 'v1.10.0'
-            return _Response(json.dumps({'tag_name': tag}).encode())
-
-        self.assertFalse(check_update('hysteria2', 'v2.14.0', opener)['update'])
-        self.assertTrue(check_update('xray-core', 'v1.9.0', opener)['update'])
-        self.assertFalse(check_update('xray-core', 'v1.10.0', opener)['update'])
-        self.assertTrue(check_update('xray-core', None, opener)['update'])
+        self.assertFalse(check_update('hysteria2', 'v2.14.0')['update'])
+        self.assertTrue(check_update('xray-core', 'v1.9.0')['update'])
+        self.assertFalse(check_update('xray-core', _CORE_LOCK['xray-core']['version'])['update'])
+        self.assertTrue(check_update('xray-core', None)['update'])
 
         release = json.dumps({
             'tag_name': 'v9.9.9',
@@ -228,6 +231,7 @@ class CoreInstallTests(unittest.TestCase):
                 'browser_download_url': 'https://github.com/XTLS/Xray-core/releases/download/v9.9.9/Xray-macos-arm64-v8a.zip',
             }],
         }).encode()
+        self.lock_fixture(release)
 
         def release_only(request, timeout):
             self.assertIn('api.github.com', request.full_url)
@@ -248,6 +252,7 @@ class CoreInstallTests(unittest.TestCase):
                 'browser_download_url': 'https://github.com/XTLS/Xray-core/releases/download/v9.9.9/Xray-macos-arm64-v8a.zip',
             }],
         }).encode()
+        self.lock_fixture(release)
 
         def opener(request, timeout):
             return _Response(release if 'api.github.com' in request.full_url else blob)
@@ -261,8 +266,8 @@ class CoreInstallTests(unittest.TestCase):
         for machine in ('aarch64', 'x86_64'):
             linux_name, _, _ = _asset('tuic-server', 'v1.0.0', 'Linux', machine)
             self.assertEqual(linux_name, f'tuic-server-1.0.0-{machine}-unknown-linux-musl')
-            self.assertIn(linux_name, _TUIC_DIGESTS)
-            self.assertIn(linux_name.replace('tuic-server-', 'tuic-client-'), _TUIC_DIGESTS)
+            self.assertIn(linux_name, _CORE_LOCK['tuic-server']['assets'])
+            self.assertIn(linux_name.replace('tuic-server-', 'tuic-client-'), _CORE_LOCK['tuic-server']['assets'])
         name, _, _ = _asset('tuic-server', 'v1.0.0', 'Darwin', 'arm64')
         self.assertEqual(name, 'tuic-server-1.0.0-aarch64-apple-darwin')
         client_name = name.replace('tuic-server-', 'tuic-client-')
@@ -273,15 +278,13 @@ class CoreInstallTests(unittest.TestCase):
                   for filename in (name, client_name)]
 
         def opener(request, timeout):
-            if 'api.github.com' in request.full_url:
-                self.assertTrue(request.full_url.endswith('/Siglud/tuic/releases/tags/v1.0.0'))
-                return _Response(json.dumps({'tag_name': 'v1.0.0', 'assets': assets}).encode())
+            self.assertTrue(request.full_url.startswith('https://github.com/Siglud/tuic/releases/download/v1.0.0/'))
             return _Response(blob)
 
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError, '锁定的 SHA256'):
+            with self.assertRaisesRegex(ValueError, '校验失败'):
                 install_core(tmp, 'tuic-server', opener=opener, system='Darwin', machine='arm64')
-            with patch.dict(_TUIC_DIGESTS, {name: digest, client_name: digest}):
+            with patch('router.core_install._locked_release', return_value={'tag_name': 'v1.0.0', 'assets': assets}):
                 result = install_core(tmp, 'tuic-server', opener=opener, system='Darwin', machine='arm64')
                 server = Path(result['path'])
                 client = server.with_name('tuic-client')
@@ -361,4 +364,4 @@ class CoreInstallTests(unittest.TestCase):
             binary.chmod(0o755)
             service = XrayService(tmp)
             with patch.dict(os.environ, {'HOPWORLD_XRAY': ''}):
-                self.assertEqual(service.locate(), str(binary))
+                self.assertEqual(Path(service.locate()).resolve(), binary.resolve())

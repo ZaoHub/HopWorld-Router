@@ -78,8 +78,8 @@ open_public_admin_ports() (
     return "$failed"
 )
 
-if [[ ${EUID} != 0 || $# != 1 ]] || ! command -v apt-get >/dev/null; then
-    echo '用法：在 Ubuntu 或 Debian 上以 root 执行 bash hopworld-enable-public-admin.sh 公网IPv4或域名 / --firewall-only' >&2
+if [[ ${EUID} != 0 || $# < 1 || $# > 2 ]] || ! command -v apt-get >/dev/null; then
+    echo '用法：在 Ubuntu 或 Debian 上以 root 执行 bash hopworld-enable-public-admin.sh 域名 [公网IP] / 公网IP / --firewall-only' >&2
     exit 2
 fi
 
@@ -99,20 +99,40 @@ import re
 import sys
 
 host = sys.argv[1].lower().rstrip(".")
-if re.fullmatch(r"[0-9.]+", host):
-    try:
-        address = ipaddress.IPv4Address(host)
-        if address.is_global and not address.is_multicast and not address.is_reserved:
-            print(address)
-            sys.exit(0)
-    except ValueError:
-        pass
+try:
+    address = ipaddress.ip_address(host)
+except ValueError:
+    address = None
+if address and address.is_global and not address.is_multicast and not address.is_reserved and "%" not in host:
+    print(address)
+    sys.exit(0)
 elif re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", host):
     print(host)
     sys.exit(0)
-sys.exit("请填写一条有效的公网 IPv4 或域名。")
+sys.exit("请填写一条有效的公网 IP 或域名。")
 PYTHON
 )
+extra_ip=
+if [[ $# == 2 ]]; then
+    extra_ip=$(python3 - "$host" "$2" <<'PYTHON'
+import ipaddress
+import sys
+
+host, raw = sys.argv[1:]
+if ":" in host or host.replace(".", "").isdigit():
+    sys.exit("双证书配置应先填写域名，再填写公网 IP。")
+try:
+    address = ipaddress.ip_address(raw)
+except ValueError:
+    sys.exit("第二个参数须为公网 IP。")
+if not address.is_global or address.is_multicast or address.is_reserved or "%" in raw:
+    sys.exit("第二个参数须为公网 IP。")
+print(address)
+PYTHON
+    )
+fi
+web_host=$host
+if [[ "$host" == *:* ]]; then web_host="[$host]"; fi
 
 local_url=http://127.0.0.1:8080
 curl --noproxy '*' -fsS --max-time 5 "$local_url/health/ready" >/dev/null
@@ -165,22 +185,35 @@ trap cleanup EXIT
 
 install -d -m 0755 "$webroot/.well-known/acme-challenge"
 write_http() {
-    printf '%s\n' "$marker"
+    local name=$1 action=$2
     cat <<NGINX
 server {
     listen 80;
-    server_name $host;
+    listen [::]:80;
+    server_name $name;
     location ^~ /.well-known/acme-challenge/ {
         root $webroot;
         try_files \$uri =404;
     }
-    location / { $1 }
+    location / { $action }
 }
 NGINX
 }
+write_http_site() {
+    printf '%s\n' "$marker"
+    local action='return 404;'
+    if [[ "$1" == redirect ]]; then action="return 308 https://$web_host\$request_uri;"; fi
+    write_http "$web_host" "$action"
+    if [[ -n "$extra_name" ]]; then
+        if [[ "$1" == redirect ]]; then action="return 308 https://$extra_name\$request_uri;"; fi
+        write_http "$extra_name" "$action"
+    fi
+}
 
-if [[ ! -r "$cert_dir/fullchain.pem" ]]; then
-    write_http 'return 404;' > "$site"
+extra_name=$extra_ip
+if [[ "$extra_ip" == *:* ]]; then extra_name="[$extra_ip]"; fi
+if [[ ! -r "$cert_dir/fullchain.pem" || ( -n "$extra_ip" && ! -r "/etc/letsencrypt/live/hopworld-public-admin-$extra_ip/fullchain.pem" ) ]]; then
+    write_http_site challenge > "$site"
     nginx -t
     systemctl enable --now nginx
     systemctl reload nginx
@@ -192,55 +225,66 @@ if ! open_public_admin_ports; then
 fi
 echo '如果通过云安全组或 NAT 接入，请确认公网 TCP 80、443 可以到达本机。'
 
-certificate_args=(-d "$host")
-if [[ "$host" =~ ^[0-9.]+$ ]]; then
-    certificate_args=(--preferred-profile shortlived --ip-address "$host")
-fi
 here=$(cd "$(dirname "$0")" && pwd)
-/snap/bin/certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
-    --keep-until-expiring --webroot --webroot-path "$webroot" --cert-name "$cert_name" \
-    --deploy-hook 'systemctl reload nginx' "${certificate_args[@]}"
-
-# Seed Router's cert cache so「启用公网订阅」can reuse this HTTPS certificate on TCP 9443.
 data_dir=/var/lib/hopworld-router
 if [[ -f "$settings" ]]; then
     data_dir=$(awk -F= '/^[[:space:]]*HOPWORLD_DATA=/{value=$2} END{print value}' "$settings")
     data_dir=${data_dir:-/var/lib/hopworld-router}
 fi
-RENEWED_LINEAGE="$cert_dir" HOPWORLD_DATA="$data_dir" bash "$here/hopworld-certbot-renew-hook.sh"
+issue_and_deploy() {
+    local target=$1 name="hopworld-public-admin-$1"
+    local -a args=(-d "$target")
+    if [[ "$target" =~ ^[0-9.]+$ || "$target" == *:* ]]; then
+        args=(--preferred-profile shortlived --ip-address "$target")
+    fi
+    /snap/bin/certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
+        --keep-until-expiring --webroot --webroot-path "$webroot" --cert-name "$name" "${args[@]}"
+    RENEWED_LINEAGE="/etc/letsencrypt/live/$name" HOPWORLD_DATA="$data_dir" \
+        bash "$here/hopworld-certbot-renew-hook.sh"
+}
+issue_and_deploy "$host"
+if [[ -n "$extra_ip" ]]; then issue_and_deploy "$extra_ip"; fi
 bash "$here/hopworld-install-certbot-renew-hook.sh"
 
-write_http "return 308 https://$host\$request_uri;" > "$site"
-cat >> "$site" <<NGINX
-server {
-    listen 443 ssl;
-    server_name $host;
-    ssl_certificate $cert_dir/fullchain.pem;
-    ssl_certificate_key $cert_dir/privkey.pem;
+write_http_site redirect > "$site"
+write_https() {
+    local target=$1 name=$2 v4=$3 v6=$4
+    local cache=${HOPWORLD_NGINX_CERT_CACHE:-/etc/nginx/hopworld-certs}
+    printf 'server {\n    listen 443 ssl%s;\n    listen [::]:443 ssl%s;\n' "$v4" "$v6"
+    cat <<NGINX
+    server_name $name;
+    ssl_certificate "$cache/$target/fullchain.pem";
+    ssl_certificate_key "$cache/$target/privkey.pem";
     ssl_protocols TLSv1.2 TLSv1.3;
     location / {
         proxy_pass $local_url;
-        proxy_set_header Host $host;
+        proxy_set_header Host $name;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For \$remote_addr;
     }
 }
 NGINX
+}
+if [[ -n "$extra_ip" ]]; then
+    write_https "$extra_ip" "$extra_name" ' default_server' ' default_server' >> "$site"
+fi
+write_https "$host" "$web_host" '' '' >> "$site"
 nginx -t
 
 changed_settings=1
 if [[ ! -e "$settings" ]]; then install -m 0600 /dev/null "$settings"; fi
 sed -i -E '/^[[:space:]]*HOPWORLD_MANAGEMENT_(HTTPS_HOST|LOCAL_ONLY)=/d' "$settings"
 printf '\nHOPWORLD_MANAGEMENT_HTTPS_HOST=%s\nHOPWORLD_MANAGEMENT_LOCAL_ONLY=1\n' "$host" >> "$settings"
-if ! grep -Eq '^[[:space:]]*HOPWORLD_SUBSCRIPTION_BASE=' "$settings"; then
-    printf 'HOPWORLD_SUBSCRIPTION_BASE=https://%s\n' "$host" >> "$settings"
-fi
 systemctl restart hopworld-router
 curl --noproxy '*' --retry 5 --retry-connrefused -fsS --max-time 5 "$local_url/health/ready" >/dev/null
 systemctl enable --now nginx
 systemctl reload nginx
-curl --noproxy '*' --resolve "$host:443:127.0.0.1" --retry 5 --retry-connrefused -fsS --max-time 5 \
-    "https://$host/health/ready" >/dev/null
+curl --noproxy '*' --connect-to "$web_host:443:127.0.0.1:443" --retry 5 --retry-connrefused -fsS --max-time 5 \
+    "https://$web_host/health/ready" >/dev/null
+if [[ -n "$extra_ip" ]]; then
+    curl --noproxy '*' --connect-to "$extra_name:443:127.0.0.1:443" --retry 5 --retry-connrefused -fsS --max-time 5 \
+        "https://$extra_name/health/ready" >/dev/null
+fi
 finished=1
 
 printf '\n%s\n' '公网 HTTPS 后台配置完成。'

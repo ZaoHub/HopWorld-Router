@@ -1,11 +1,26 @@
 import json
 from subprocess import CompletedProcess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from router.local_node import build_quic_links
 from router.probe import _probe_config, light_xray_outbound, outbound, probe, probe_light, singbox_outbound, UnsupportedNode
 
 class ProbeTests(unittest.TestCase):
+    def test_mihomo_waits_for_the_http_proxy_after_tcp_readiness(self):
+        link = 'ss://YWVzLTI1Ni1nY206c2VjcmV0@example.test:443'
+        with (patch('router.probe.shutil.which', return_value='/fixture/mihomo'),
+              patch('router.probe.subprocess.Popen') as popen,
+              patch('router.probe.socket.create_connection'),
+              patch('router.probe.time.sleep') as sleep,
+              patch('router.probe._http_status', return_value=204) as request):
+            popen.return_value.poll.return_value = None
+            sequence = Mock()
+            sequence.attach_mock(sleep, 'sleep')
+            sequence.attach_mock(request, 'request')
+            self.assertEqual(probe(link, core='mihomo', client_binary='mihomo', target='cloudflare')['status'], 'ok')
+            self.assertEqual([call[0] for call in sequence.mock_calls], ['sleep', 'request'])
+            sleep.assert_called_once_with(.3)
+
     def test_lightweight_hysteria_sends_credentials_on_stdin_and_checks_target_response(self):
         link = 'hy2://secret@example.test:443?obfs=salamander&obfs-password=other&sni=example.test'
         with patch('router.probe.subprocess.run', return_value=CompletedProcess([], 0, stdout=b'204')) as command:

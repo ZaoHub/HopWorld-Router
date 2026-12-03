@@ -232,8 +232,8 @@ with TemporaryDirectory() as temp, ExitStack() as stack:
             threading.Thread(target=http.serve_forever, daemon=True).start()
             stack.callback(http.shutdown)
 
-            def trust_fixture(uri):
-                config = singbox_outbound(uri)
+            def trust_fixture(uri, **options):
+                config = singbox_outbound(uri, **options)
                 config['tls']['certificate_path'] = cert
                 return config
 

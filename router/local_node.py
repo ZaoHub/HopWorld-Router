@@ -174,7 +174,7 @@ def build_local_reality_node(public_host, port, client_id, private_key, public_k
     short_id = short_id.lower()
     name = validate_node_name(name)
     config = _finish_local_xray_config({
-        'log': {'loglevel': 'warning'},
+        'log': {'loglevel': 'warning', 'access': 'none'},
         'inbounds': [{
             'listen': '0.0.0.0',
             'port': port,

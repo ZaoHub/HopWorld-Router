@@ -2,6 +2,7 @@ import base64
 from contextlib import ExitStack, nullcontext
 from http.server import ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -14,6 +15,7 @@ from urllib.request import Request, urlopen
 
 from router.egress_guard import change_rules, render_rules
 from router import gateway_preflight
+from router.gateway_status import MAX_AGE, read_status, reporter
 from router.linux_gateway import Gateway
 from router.security_dns import build_secure_dns_config, validate_resolver
 from router.server import Store, make_handler
@@ -121,10 +123,43 @@ class NetworkSecurityTests(unittest.TestCase):
                     request('policies/sing-box', policy, origin=False, method='PUT')
                 self.assertEqual(wrong_origin.exception.code, 403)
                 self.assertEqual(request('policies/sing-box', policy, method='PUT')[0], 200)
-                self.assertEqual(request('status')[1]['policies'][0]['status'], 'CONFIGURED_NOT_APPLIED')
+                with patch('router.network_security.sys.platform', 'linux'), \
+                     patch('router.network_security.read_gateway_status',
+                           return_value={'scope': 'lan_gateway', 'kill_switch': 'RULES_OBSERVED'}):
+                    status = request('status')[1]
+                self.assertEqual(status['policies'][0]['status'], 'CONFIGURED_NOT_APPLIED')
+                self.assertEqual(status['lan_gateway']['kill_switch'], 'RULES_OBSERVED')
+                self.assertEqual(status['kill_switch'], 'UNSUPPORTED')
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_gateway_report_is_current_and_read_only(self):
+        path = Path(self.store.path).parent / 'gateway' / 'status.json'
+        real_uid = os.getuid()
+        from router.gateway_status import _trusted
+
+        def owned(metadata, predicate):
+            if metadata.st_uid == real_uid:
+                metadata = type('Metadata', (), {'st_uid': 0, 'st_mode': metadata.st_mode})()
+            return _trusted(metadata, predicate)
+
+        self.assertEqual(read_status(path)['status'], 'INCONCLUSIVE')
+        with patch('router.gateway_status._trusted', side_effect=owned), reporter(path) as publish:
+            self.assertEqual(read_status(path)['status'], 'INCONCLUSIVE')
+            publish(True)
+            observed = read_status(path)
+            self.assertEqual(observed['status'], 'ACTIVE_UNVERIFIED')
+            self.assertEqual(observed['kill_switch'], 'RULES_OBSERVED')
+            self.assertFalse(observed['verified'])
+            with patch('router.gateway_status.time.monotonic', return_value=time.monotonic() + MAX_AGE + 1):
+                self.assertEqual(read_status(path)['status'], 'INCONCLUSIVE')
+            target = path.with_name('target.json')
+            path.rename(target)
+            path.symlink_to(target)
+            self.assertEqual(read_status(path)['status'], 'INCONCLUSIVE')
+        with patch('router.gateway_status._trusted', side_effect=owned):
+            self.assertEqual(read_status(path)['status'], 'INCONCLUSIVE')
 
 
 class SecureDNSConfigTests(unittest.TestCase):

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from router.relay import parse_frps_metrics
 from router.server import Store
 from router.tuic_traffic import sample as sample_port_traffic
 
@@ -14,11 +15,11 @@ class TrafficHistoryTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.db = Path(temp.name) / 'router.db'
-        self.history = Store(self.db).traffic_history
+        self.history = Store(self.db).relay_traffic
         self.now = datetime(2025, 7, 17, 14).timestamp()
 
     def record(self, up, down, offset=0, epoch='a'):
-        self.history.sample({'state': 'ok', 'up_bytes': up, 'down_bytes': down, 'instance': epoch}, self.now + offset)
+        self.history.sample([('mapping', 'xray-core', 'tcp', 8443, (epoch, up, down))], self.now + offset)
 
     def test_counter_deltas_persist_across_manager_and_core_restarts(self):
         self.record(100, 150)
@@ -27,10 +28,10 @@ class TrafficHistoryTests(unittest.TestCase):
         self.assertEqual((before_restart['up_bps'], before_restart['down_bps']), (200, 400))
         self.assertEqual(before_restart['cumulative']['total_bytes'], 150)
 
-        self.history = Store(self.db).traffic_history
+        self.history = Store(self.db).relay_traffic
         self.record(180, 300, 4)
         after_restart = self.history.snapshot(self.now + 4)
-        self.assertIsNone(after_restart['up_bps'])
+        self.assertEqual(after_restart['up_bps'], 120)
         self.assertEqual(after_restart['cumulative']['total_bytes'], 230)
         self.record(12, 8, 6, epoch='b')
         self.record(12, 8, 8, epoch='b')
@@ -57,7 +58,7 @@ class TrafficHistoryTests(unittest.TestCase):
 
     def test_metrics_error_does_not_record_fake_zero_rates(self):
         self.record(0, 0)
-        self.history.sample({'state': 'unavailable'}, self.now + 2)
+        self.history.sample([('mapping', 'xray-core', 'tcp', 8443, None)], self.now + 2)
         self.assertIsNone(self.history.snapshot(self.now + 2)['up_bps'])
         self.record(20, 30, 30)
         snapshot = self.history.snapshot(self.now + 30)
@@ -93,7 +94,7 @@ class TrafficHistoryTests(unittest.TestCase):
             with self.subTest(start=start, end=end), self.assertRaises(ValueError):
                 self.history.daily_range(start, end)
 
-    def test_independent_traffic_tracks_instances_and_keeps_legacy_history_separate(self):
+    def test_independent_traffic_tracks_instances_and_keeps_relay_history_separate(self):
         history = Store(self.db).publisher_traffic
         def publish(hy, ss, offset, epoch='a'):
             history.sample([
@@ -118,6 +119,15 @@ class TrafficHistoryTests(unittest.TestCase):
         self.assertEqual(totals['today']['total_bytes'], 95)
         self.assertTrue(totals['today']['estimated'])
         self.assertIsNone(totals['up_bps'])
+
+    def test_frps_metrics_track_direction_epoch_and_missing_samples(self):
+        self.assertEqual(parse_frps_metrics(
+            'process_start_time_seconds 1.7e+09\n'
+            'frp_server_traffic_in{name="mapped",type="tcp"} 6e+02\n'
+            'frp_server_traffic_out_total{name="mapped",type="tcp"} 850\n'
+            'frp_server_traffic_out{name="partial",type="udp"} 17\n'
+            'frp_server_traffic_in{name="partial",type="udp"} 1.5\n'
+        ), {('mapped', 'tcp'): ('1.7E+9', 600, 850)})
 
     def test_tuic_uses_directional_port_counters_for_each_publisher(self):
         store = Store(self.db)

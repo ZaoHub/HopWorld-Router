@@ -10,6 +10,7 @@ import uuid
 
 from router.independent_core import PUBLISHERS, publisher_bind, publisher_core
 from router.gateway_preflight import gateway_requirements
+from router.gateway_status import read_status as read_gateway_status
 from router.security_dns import SING_BOX_VERSION, validate_resolver
 from router.security_probe import observe_publisher
 
@@ -74,7 +75,8 @@ class NetworkSecurity:
             'linux_tools': linux_tools,
             'modes': {'compatibility': compatibility, 'rules': 'UNSUPPORTED', 'strict': 'UNSUPPORTED'},
             'strict_reason': '严格发布需通过 Linux 出口隔离与独立网络验收。',
-            'gateway': 'UNSUPPORTED', 'gateway_cli': 'PREFLIGHT_REQUIRED' if linux_tools and not missing else 'UNSUPPORTED',
+            'gateway': 'OPERATOR_MANAGED' if sys.platform == 'linux' else 'UNSUPPORTED',
+            'gateway_cli': 'PREFLIGHT_REQUIRED' if linux_tools and not missing else 'UNSUPPORTED',
             'gateway_missing_requirements': missing,
             'webrtc': 'UNSUPPORTED',
             'client_limit': CLIENT_LIMIT, 'control_plane_exceptions': [],
@@ -191,6 +193,9 @@ class NetworkSecurity:
                            'enabled': bool(profile.get('enabled'))} for key, profile in profiles.items()]
             return {
                 'scope': SCOPE, 'policies': report, 'publishers': publishers, 'status': 'NOT_CONFIGURED' if not rows else None,
+                'lan_gateway': read_gateway_status() if sys.platform == 'linux' else
+                    {'mode': 'strict', 'scope': 'lan_gateway', 'verified': False, 'status': 'UNSUPPORTED',
+                     'kill_switch': 'UNSUPPORTED', 'observed_at': None},
                 'kill_switch': 'UNSUPPORTED', 'client_limit': CLIENT_LIMIT,
             }
 

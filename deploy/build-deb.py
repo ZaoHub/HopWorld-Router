@@ -34,15 +34,18 @@ def build(version, output):
         for source in sorted((ROOT / 'router').rglob('*')):
             relative = source.relative_to(ROOT)
             static_asset = relative.parts[:2] == ('router', 'static') and source.suffix in {'.css', '.html', '.js', '.png'}
-            component_catalog = relative.as_posix() == 'router/components/catalog.json'
-            if (source.is_file() and not source.is_symlink() and (source.suffix == '.py' or static_asset or component_catalog)
+            runtime_data = relative.as_posix() in {'router/components/catalog.json', 'router/core-lock.json'}
+            if (source.is_file() and not source.is_symlink() and (source.suffix == '.py' or static_asset or runtime_data)
                     and not any(part.startswith('.') or part == '__pycache__' for part in relative.parts)):
                 install(source, app / relative)
         install(ROOT / 'deploy/hopworld-acme-dns-hook.sh', app / 'deploy/hopworld-acme-dns-hook.sh', 0o755)
+        install(ROOT / 'deploy/hopworld-certbot-renew-hook.sh', app / 'deploy/hopworld-certbot-renew-hook.sh', 0o755)
+        install(ROOT / 'deploy/hopworld-sync-management-cert.sh', app / 'deploy/hopworld-sync-management-cert.sh', 0o755)
         install(ROOT / 'deploy/hopworld-install-runtime.sh', app / 'deploy/hopworld-install-runtime.sh', 0o755)
         install(ROOT / 'deploy/hopworld-runtime-update', app / 'deploy/hopworld-runtime-update', 0o755)
         install(ROOT / 'deploy/hopworld-tuic-traffic', app / 'deploy/hopworld-tuic-traffic', 0o755)
         install(ROOT / 'deploy/hopworld-router-check.sh', stage / 'usr/bin/hopworld-router-check', 0o755)
+        (stage / 'usr/bin/hopworld-router').symlink_to('hopworld-router-check')
         install(ROOT / 'deploy/hopworld-router-uninstall', stage / 'usr/bin/hopworld-router-uninstall', 0o755)
         install(DEBIAN / 'hopworld-package-update.py', app / 'deploy/hopworld-package-update.py')
         install(DEBIAN / 'hopworld-router-package-update.sudoers',

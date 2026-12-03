@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from router.direct_diagnostics import failure_cause
 from router.public_endpoint import detect_public_host, detect_public_ip, is_ip_host
 
 
@@ -20,6 +21,13 @@ class PublicEndpointTests(unittest.TestCase):
         mock_detect.side_effect = [ValueError('v4 fail'), '2001:db8::1']
         self.assertEqual(detect_public_host('ipv4_first'), '2001:db8::1')
         self.assertEqual(mock_detect.call_count, 2)
+
+    def test_external_probe_reports_only_corroborated_causes(self):
+        self.assertEqual(failure_cause('timeout'), 'unconfirmed')
+        self.assertEqual(failure_cause('timeout', {'nat_unmapped': True}), 'nat_unmapped')
+        self.assertEqual(failure_cause('timeout', {'host_firewall': True, 'router_firewall': True}), 'unconfirmed')
+        self.assertEqual(failure_cause('tls_certificate_invalid'), 'tls_certificate_invalid')
+        self.assertIsNone(failure_cause('https_verified', {'host_firewall': True}))
 
     def test_is_ip_host(self):
         self.assertTrue(is_ip_host('1.2.3.4'))
