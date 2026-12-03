@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -8,7 +9,16 @@ from unittest.mock import patch
 from router.runtime_artifact import install_artifact, load_manifest, verify_signature
 from router import incremental_update, runtime_layout
 
-@unittest.skipUnless(__import__('shutil').which('openssl'), 'OpenSSL required')
+@unittest.skipUnless(shutil.which('node'), 'Node.js required')
+class RuntimeJavascriptTests(unittest.TestCase):
+    def test_runtime_javascript_parses(self):
+        static = Path(__file__).resolve().parents[1] / 'router' / 'static'
+        for script in sorted(static.glob('*.js')):
+            with self.subTest(script=script.name):
+                subprocess.run(['node', '--check', str(script)], check=True)
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'OpenSSL required')
 class RuntimeArtifactTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -18,6 +28,24 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.public_key = directory / 'test-signing.pub'
         subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(self.private_key)], check=True)
         subprocess.run(['openssl', 'pkey', '-in', str(self.private_key), '-pubout', '-out', str(self.public_key)], check=True)
+
+    def test_signed_artifact_includes_executable_management_cli(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            builder = Path(__file__).resolve().parents[1] / 'deploy' / 'build-runtime-artifact.py'
+            commit = 'a' * 40
+            subprocess.run([
+                'python3', str(builder), '--output', str(root), '--commit', commit,
+                '--private-key', str(self.private_key),
+            ], check=True, capture_output=True)
+            base = root / f'hopworld-runtime-{commit}'
+            install_artifact(
+                base.with_suffix('.manifest.json'), base.with_suffix('.manifest.json.sig'),
+                base.with_suffix('.tar.gz'), root=root / 'runtime', public_key=self.public_key,
+            )
+            cli = root / 'runtime' / 'current' / 'deploy' / 'hopworld-router-check.sh'
+            self.assertEqual(cli.stat().st_mode & 0o777, 0o755)
+            subprocess.run(['bash', '-n', str(cli)], check=True)
 
     def test_sign_verify_and_switch_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
