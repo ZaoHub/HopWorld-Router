@@ -1,4 +1,4 @@
-"""Aggregate native publisher byte counters without mixing legacy counters."""
+"""Aggregate byte counters within a single traffic scope."""
 
 from collections import deque
 from datetime import date, timedelta
@@ -10,22 +10,23 @@ from router.traffic_history import FIVE_MINUTES, LIVE_INTERVAL, LIVE_POINTS, STA
 
 
 class PublisherTraffic:
-    def __init__(self, connect):
+    def __init__(self, connect, *, relay=False):
         self.connect = connect
+        self.table = "relay_traffic" if relay else "publisher_traffic"
         self._lock = threading.Lock()
         self._rates = deque(maxlen=LIVE_POINTS)
         self._live = {}
         with connect() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS publisher_traffic_checkpoint (
+            db.executescript(f"""
+                CREATE TABLE IF NOT EXISTS {self.table}_checkpoint (
                     publisher TEXT PRIMARY KEY, epoch TEXT NOT NULL, sampled_at REAL NOT NULL,
                     up INTEGER NOT NULL, down INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS publisher_traffic (
+                CREATE TABLE IF NOT EXISTS {self.table} (
                     bucket INTEGER NOT NULL, day TEXT NOT NULL, publisher TEXT NOT NULL,
                     core TEXT NOT NULL, protocol TEXT NOT NULL, port INTEGER NOT NULL,
                     up INTEGER NOT NULL, down INTEGER NOT NULL, estimated INTEGER NOT NULL,
                     PRIMARY KEY (bucket, publisher, protocol, port));
-                CREATE INDEX IF NOT EXISTS publisher_traffic_day ON publisher_traffic(day);
+                CREATE INDEX IF NOT EXISTS {self.table}_day ON {self.table}(day);
             """)
 
     def sample(self, publishers, now=None):
@@ -44,10 +45,12 @@ class PublisherTraffic:
                     continue
                 tracked += 1
                 previous = db.execute(
-                    'SELECT epoch, sampled_at, up, down FROM publisher_traffic_checkpoint WHERE publisher=?', (publisher,),
+                    f'SELECT epoch, sampled_at, up, down FROM {self.table}_checkpoint WHERE publisher=?', (publisher,),
                 ).fetchone()
                 if previous:
                     old_epoch, old_at, old_up, old_down = previous
+                    if now <= old_at:
+                        continue
                     same = epoch == old_epoch and up >= old_up and down >= old_down
                     delta_up = up - old_up if same else up
                     delta_down = down - old_down if same else down
@@ -59,13 +62,13 @@ class PublisherTraffic:
                                     (not fresh or int(old_at) // FIVE_MINUTES != bucket // FIVE_MINUTES))
                 else:
                     delta_up = delta_down = estimated = 0
-                db.execute('INSERT OR IGNORE INTO publisher_traffic VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0)',
+                db.execute(f'INSERT OR IGNORE INTO {self.table} VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0)',
                            (bucket, day, publisher, core, protocol, port))
                 if delta_up or delta_down:
-                    db.execute('UPDATE publisher_traffic SET up = up + ?, down = down + ?, estimated = MAX(estimated, ?) '
+                    db.execute(f'UPDATE {self.table} SET up = up + ?, down = down + ?, estimated = MAX(estimated, ?) '
                                'WHERE bucket=? AND publisher=? AND protocol=? AND port=?',
                                (delta_up, delta_down, estimated, bucket, publisher, protocol, port))
-                db.execute('INSERT OR REPLACE INTO publisher_traffic_checkpoint VALUES (?, ?, ?, ?, ?)',
+                db.execute(f'INSERT OR REPLACE INTO {self.table}_checkpoint VALUES (?, ?, ?, ?, ?)',
                            (publisher, epoch, now, up, down))
             up_bps, down_bps = (map(sum, zip(*rates)) if tracked and len(rates) == tracked else (None, None))
             live_bucket = int(now) // LIVE_INTERVAL * LIVE_INTERVAL
@@ -92,8 +95,8 @@ class PublisherTraffic:
 
     def _daily(self, dates):
         with self.connect() as db:
-            counts = {row[0]: _bytes(*row[1:]) for row in db.execute('''
-                SELECT day, SUM(up), SUM(down), MAX(estimated) FROM publisher_traffic
+            counts = {row[0]: _bytes(*row[1:]) for row in db.execute(f'''
+                SELECT day, SUM(up), SUM(down), MAX(estimated) FROM {self.table}
                 WHERE day BETWEEN ? AND ? GROUP BY day''', (dates[0], dates[-1]))}
         return [{'date': day, **counts.get(day, _bytes())} for day in dates]
 
@@ -111,19 +114,19 @@ class PublisherTraffic:
         with self.connect() as db:
             db.execute('BEGIN')
             daily = {row[0]: _bytes(*row[1:]) for row in db.execute(
-                f'SELECT day, {totals} FROM publisher_traffic WHERE day BETWEEN ? AND ? GROUP BY day', (min(month, dates[0]), dates[-1]))}
+                f'SELECT day, {totals} FROM {self.table} WHERE day BETWEEN ? AND ? GROUP BY day', (min(month, dates[0]), dates[-1]))}
             hourly = {row[0]: _bytes(*row[1:]) for row in db.execute(
-                f'SELECT bucket / 3600 * 3600, {totals} FROM publisher_traffic WHERE bucket BETWEEN ? AND ? GROUP BY 1',
+                f'SELECT bucket / 3600 * 3600, {totals} FROM {self.table} WHERE bucket BETWEEN ? AND ? GROUP BY 1',
                 (min(end_hour - 23 * 3600, int(time.mktime(day.timetuple())) // 3600 * 3600), end_bucket))}
             by_core = {row[0]: _bytes(*row[1:]) for row in db.execute(
-                f'SELECT core, {totals} FROM publisher_traffic WHERE day=? GROUP BY core', (dates[-1],))}
+                f'SELECT core, {totals} FROM {self.table} WHERE day=? GROUP BY core', (dates[-1],))}
             breakdown = [{'publisher': row[0], 'core': row[1], 'protocol': row[2], 'port': row[3], **_bytes(*row[4:])}
-                         for row in db.execute(f'SELECT publisher, core, protocol, port, {totals} FROM publisher_traffic '
+                         for row in db.execute(f'SELECT publisher, core, protocol, port, {totals} FROM {self.table} '
                                                'WHERE day=? GROUP BY publisher, core, protocol, port', (dates[-1],))]
-            cumulative = _bytes(*db.execute(f'SELECT {totals} FROM publisher_traffic').fetchone())
-            month_total = _bytes(*db.execute(f'SELECT {totals} FROM publisher_traffic WHERE day BETWEEN ? AND ?', (month, dates[-1])).fetchone())
+            cumulative = _bytes(*db.execute(f'SELECT {totals} FROM {self.table}').fetchone())
+            month_total = _bytes(*db.execute(f'SELECT {totals} FROM {self.table} WHERE day BETWEEN ? AND ?', (month, dates[-1])).fetchone())
             recent = {row[0]: _bytes(*row[1:]) for row in db.execute(
-                f'SELECT bucket, {totals} FROM publisher_traffic WHERE bucket BETWEEN ? AND ? GROUP BY bucket',
+                f'SELECT bucket, {totals} FROM {self.table} WHERE bucket BETWEEN ? AND ? GROUP BY bucket',
                 (end_bucket - 11 * FIVE_MINUTES, end_bucket))} if dashboard else {}
         view = {'state': 'unavailable', 'sampled_at': None, 'up_bps': None, 'down_bps': None,
                 **live, 'today': daily.get(dates[-1], _bytes()), 'month': month_total, 'cumulative': cumulative,

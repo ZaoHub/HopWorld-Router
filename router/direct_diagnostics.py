@@ -46,9 +46,26 @@ def check_hysteria(uri, host, address, binary):
     return {'udp_port': parts.port, 'status': result['status'], 'detail': result['detail']}
 
 
+_FAILURE_CAUSES = ('not_listening', 'host_firewall', 'router_firewall', 'nat_unmapped', 'provider_filter')
+
+
+def failure_cause(status, evidence=None):
+    if status in ('open', 'https_verified', 'ok'):
+        return None
+    if status in ('tls_certificate_invalid', 'tls_handshake_failed', 'no_route'):
+        return status
+    flags = evidence if isinstance(evidence, dict) else {}
+    confirmed = [name for name in _FAILURE_CAUSES if flags.get(name) is True]
+    return confirmed[0] if len(confirmed) == 1 else 'unconfirmed'
+
+
+
 def main():
     parser = argparse.ArgumentParser(description='在独立的外网客户端检查一台 HopWorld Router 的公开入口')
     parser.add_argument('host', help='你管理的公网域名、IPv4 或 IPv6')
+    parser.add_argument('--family', choices=('4', '6', 'both'), default='both', help='按探测点支持的地址族检测')
+    parser.add_argument('--local-evidence', type=Path,
+                        help='已核实的证据 JSON，格式为 IP → tcp:端口 或 udp:端口 → 原因标记')
     parser.add_argument('--https-port', default=443, type=int)
     parser.add_argument('--hysteria-link-file', type=Path, help='仅本机可读的 Hysteria 2 节点链接文件')
     parser.add_argument('--hysteria-bin', default='hysteria')
@@ -58,8 +75,12 @@ def main():
         if not 1 <= args.https_port <= 65535:
             raise ValueError('HTTPS 端口须为 1 至 65535')
         uri = args.hysteria_link_file.read_text().strip() if args.hysteria_link_file else ''
+        evidence = json.loads(args.local_evidence.read_text()) if args.local_evidence else {}
+        if not isinstance(evidence, dict) or any(not isinstance(value, dict) for value in evidence.values()):
+            raise ValueError('本机证据必须按地址和端口组织为 JSON 对象')
+        family = {'4': socket.AF_INET, '6': socket.AF_INET6, 'both': socket.AF_UNSPEC}[args.family]
         targets = sorted({str(ipaddress.ip_address(row[4][0])) for row in socket.getaddrinfo(
-            host, None, type=socket.SOCK_STREAM) if ipaddress.ip_address(row[4][0]).is_global
+            host, None, family=family, type=socket.SOCK_STREAM) if ipaddress.ip_address(row[4][0]).is_global
             and not ipaddress.ip_address(row[4][0]).is_multicast})
         if not targets:
             raise ValueError('该入口没有可检测的公网地址')
@@ -68,8 +89,19 @@ def main():
             tcp = {port: tcp_check(target, port, host if port == args.https_port else None)
                    for port in sorted({80, 443, args.https_port})}
             row = {'family': f'IPv{ipaddress.ip_address(target).version}', 'address': target, 'tcp': tcp}
+            observed = evidence.get(target, {})
+            failures = {}
+            for port, status in tcp.items():
+                cause = failure_cause(status, observed.get(f'tcp:{port}'))
+                if cause:
+                    failures[f'tcp:{port}'] = cause
             if uri:
                 row['hysteria2'] = check_hysteria(uri, host, target, args.hysteria_bin)
+                port = f"udp:{row['hysteria2']['udp_port']}"
+                cause = failure_cause(row['hysteria2']['status'], observed.get(port))
+                if cause:
+                    failures[port] = cause
+            row['failure_cause'] = failures
             report.append(row)
     except (ValueError, OSError) as exc:
         parser.exit(2, str(exc) + '\n')

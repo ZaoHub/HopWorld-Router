@@ -188,7 +188,9 @@ class ServerTests(unittest.TestCase):
                             '-out', str(cert), '-keyout', str(key)], check=True, capture_output=True)
             status = json.load(self.request('/api/status'))
         record = status['management_ip_certificate']
-        self.assertEqual(set(record), {'host', 'days_left', 'error'})
+        self.assertEqual(set(record), {'host', 'days_left', 'error', 'expiry_alert', 'website_deployment'})
+        self.assertEqual(record['expiry_alert'], 'critical')
+        self.assertEqual(record['website_deployment'], '')
         self.assertEqual(record['host'], host)
         self.assertGreater(record['days_left'], 0)
         self.assertEqual(status['ip_certificates'], {})
@@ -1288,33 +1290,38 @@ class ServerTests(unittest.TestCase):
             self.request(path)
         self.assertEqual(error.exception.code, 400)
 
-    def test_local_traffic_requires_auth_and_reports_availability(self):
+    def test_removed_legacy_traffic_endpoint(self):
         with self.assertRaises(HTTPError) as error:
-            self.request('/api/local/traffic', auth=False)
-        self.assertEqual(error.exception.code, 401)
-        self.assertEqual(json.load(self.request('/api/local/traffic')), {'state': 'inactive'})
-        settings = self.store.local_node_settings()
-        settings['enabled'] = True
-        self.store.save_local_node_settings(settings)
-        with patch.object(self.store.xray, 'running', return_value=False):
-            self.assertEqual(json.load(self.request('/api/local/traffic')), {'state': 'stopped'})
-        with patch.object(self.store.xray, 'running', return_value=True), \
-             patch.object(self.store.xray, 'node_traffic', return_value=None):
-            self.assertEqual(json.load(self.request('/api/local/traffic')), {'state': 'unavailable'})
-        counters = {'up_bytes': 0, 'down_bytes': 0, 'total_bytes': 0, 'instance': '123'}
-        with patch.object(self.store.xray, 'running', return_value=True), \
-             patch.object(self.store.xray, 'node_traffic', return_value=counters):
-            self.assertEqual(json.load(self.request('/api/local/traffic')), {'state': 'ok', **counters})
+            self.request('/api/local/traffic')
+        self.assertEqual(error.exception.code, 404)
+
+    def test_revisions_and_audit_do_not_store_config_or_request_secrets(self):
+        profile = {'enabled': False, 'password': 'private-config-password'}
+        self.store._save_independent_profiles({'mihomo': profile})
+        self.store._save_independent_profiles({'mihomo': profile})
+        self.store._save_independent_profiles({'mihomo': {**profile, 'port': 8444}})
+        with self.request('/api/manual', {'content': 'socks5://secret-user:secret-pass@192.0.2.1:1080'}):
+            pass
+        with self.store.connect() as db:
+            revisions = [dict(row) for row in db.execute('SELECT * FROM config_revisions ORDER BY id')]
+            events = [dict(row) for row in db.execute('SELECT * FROM audit_events ORDER BY id')]
+        self.assertEqual(len(revisions), 2)
+        self.assertEqual(revisions[1]['rollback_ref'], revisions[0]['id'])
+        self.assertNotIn('private-config-password', str(revisions))
+        self.assertEqual(events[-1]['target'], '/api/manual')
+        self.assertNotIn('secret-pass', str(events))
 
     def test_v1_traffic_history_is_authenticated(self):
         with self.assertRaises(HTTPError) as error:
             self.request('/api/v1/traffic', auth=False)
         self.assertEqual(error.exception.code, 401)
-        with self.request('/api/v1/traffic') as response:
+        with self.request('/api/v1/traffic?dashboard=1') as response:
             body = json.load(response)
         self.assertEqual(body['state'], 'unavailable')
         self.assertIsNone(body['today']['total_bytes'])
         self.assertEqual(len(body['daily']), 7)
+        self.assertIn('relay', body)
+        self.assertNotIn('legacy', body)
 
     def test_local_node_joins_subscription_when_enabled(self):
         link = 'vless://a9fc544e-a0a5-4a0c-a2a9-7c08e8057f89@8.8.8.8:8443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=pub&sid=abcd&type=tcp#%E6%9C%AC%E5%9C%B0%E7%BD%91%E7%BB%9C'
@@ -1722,6 +1729,35 @@ class ServerTests(unittest.TestCase):
         for args, kwargs in mock.call_args_list:
             self.assertIn('@relay.example.test:18388', args[0])
             self.assertEqual(kwargs, {'core': 'mihomo', 'client_binary': '/my/mihomo', 'target': 'youtube'})
+
+    def test_publisher_exit_requires_matching_echo_and_current_process(self):
+        uri = 'ss://YWVzLTI1Ni1nY206c2VjcmV0@example.test:8388#native'
+        identifier = node_id(uri)
+        endpoint = {'core_id': 'mihomo', 'port': 8388, 'bind': '127.0.0.1', 'public_host': 'example.test'}
+        service = self.store.independent['mihomo']
+        service.pid_path.touch()
+
+        def outcome(expected):
+            self.request('/api/probe', {'id': identifier, 'expected_exit_ip': expected}).close()
+            for _ in range(100):
+                node = json.load(self.request('/api/status'))['nodes'][0]
+                if node['probe'] and node['probe']['status'] != 'testing':
+                    return node
+                time.sleep(.01)
+            self.fail('出口验证未完成')
+
+        with patch.object(self.store, 'local_links', return_value=[uri]), \
+             patch.object(self.store, 'independent_endpoints', return_value={identifier: endpoint}), \
+             patch.object(service, 'listener_ready', return_value=True), \
+             patch('router.server.exit_echo_target', return_value=('echo.example.test', '1.1.1.1', '/ip')), \
+             patch('router.server.request_exit_echo', return_value={'observed_ip': '1.0.0.1', 'rtt_ms': 20}), \
+             patch('router.server.probe', side_effect=lambda *_, request, **kw: request(1234, 1)):
+            self.assertEqual(outcome('8.8.8.8')['publication_state'], 'handshake')
+            self.assertEqual(outcome('1.0.0.1')['publication_state'], 'egress')
+            service.pid_path.unlink()
+            node = json.load(self.request('/api/status'))['nodes'][0]
+            self.assertEqual(node['publication_state'], 'listening')
+            self.assertIsNone(node['probe'])
 
     def test_lightweight_tests_use_client_and_send_the_selected_web_target(self):
         binary = self.store.data_dir / 'bin' / 'hopworld-probe'

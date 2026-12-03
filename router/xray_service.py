@@ -1,17 +1,20 @@
 """Manage the persistent Xray process used by the local network node."""
 
+import hashlib
 import json
 import http.client
+from contextlib import contextmanager
 import os
 import re
 import secrets
 import shutil
-import signal
 import socket
 import stat
 import subprocess
 import tempfile
+import sys
 import threading
+import time
 import uuid
 import weakref
 from pathlib import Path
@@ -29,11 +32,12 @@ from router.local_node import (
 
 class XrayService:
     def __init__(self, data_dir, binary=None):
-        self.data_dir = Path(data_dir)
+        self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.config_path = self.data_dir / 'xray-local.json'
-        self.pid_path = self.data_dir / 'xray-local.pid'
-        self.log_path = self.data_dir / 'xray-local.log'
+        self._legacy = self.data_dir / 'xray-local.json'
+        self._front = _IsolatedCore(self.data_dir / 'xray-front.json')
+        self._egress = _IsolatedCore(self.data_dir / 'xray-egress.json')
+        self._fence = self.data_dir / 'xray-reset.fence'
         self.binary = binary
         self._lock = threading.Lock()
         self._metrics_lock = threading.Lock()
@@ -41,6 +45,32 @@ class XrayService:
         self._process = None
         if binary is None:
             self.locate()
+
+    @property
+    def config_path(self):
+        return self._front.path if self._front.path.exists() else self._legacy
+
+    @property
+    def pid_path(self):
+        return self.config_path.with_suffix('.pid')
+
+    @property
+    def log_path(self):
+        return self.config_path.with_suffix('.log')
+
+    def _combined(self):
+        return any(os.path.lexists(p) for p in (self._legacy, self._legacy.with_suffix('.pid')))
+
+    @contextmanager
+    def _transaction(self):
+        with self._lock:
+            if os.name == 'nt':
+                yield
+                return
+            import fcntl
+            with (self.data_dir / 'xray-runtime.lock').open('a+b') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
 
     def locate(self):
         bundled = self.data_dir / 'bin' / 'xray'
@@ -174,8 +204,28 @@ class XrayService:
         })
         return config, link
 
+    def _split_configs(self, settings):
+        egress, link = self.build(settings)
+        vless, *metrics, socks = egress['inbounds']
+        front = {'log': egress['log'], 'inbounds': [vless], 'outbounds': [
+            {'protocol': 'socks', 'settings': {'servers': [{'address': socks['listen'], 'port': socks['port']}]}}]}
+        if metrics:
+            metrics[0]['listen'] = self._egress_metrics_path()
+        egress['inbounds'] = [socks, *metrics]
+        return front, egress, link
+
+    def _egress_metrics_path(self):
+        # The core outlives the router, and Unix socket names have a short length limit.
+        key = hashlib.sha256(os.fsencode(self.data_dir)).hexdigest()[:24]
+        directory = Path('/tmp') / f'hwr-egress-{os.getuid()}-{key}'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('Xray 指标目录权限无效')
+        return str(directory / 'metrics.sock')
+
     def _metrics(self):
-        path = self._metrics_path()
+        path = self._egress_metrics_path() if self._egress.path.exists() else self._metrics_path()
         return _read_core_counters('/debug/vars', socket_path=path) if path else None
 
     def auto_observations(self):
@@ -185,16 +235,18 @@ class XrayService:
 
     def node_traffic(self):
         payload = self._metrics()
-        counted = _inbound_bytes(payload, 'local-node-in')
+        split = self._egress.path.exists()
+        counted = _inbound_bytes(payload, 'local-socks-in' if split else 'local-node-in')
         if counted is None:
             return None
         up, down = counted
-        extra = _inbound_bytes(payload, 'local-socks-in')
+        extra = None if split else _inbound_bytes(payload, 'local-socks-in')
         if extra is not None:
             up += extra[0]
             down += extra[1]
         try:
-            instance = str(self.pid_path.stat().st_mtime_ns)
+            stamp = self._egress.ready if split else self.pid_path
+            instance = str(stamp.stat().st_mtime_ns)
         except OSError:
             instance = None
         return {'up_bytes': up, 'down_bytes': down, 'total_bytes': up + down, 'instance': instance}
@@ -237,7 +289,8 @@ class XrayService:
         if not settings.get('enabled') or not running:
             return {'tcp': '未运行', 'udp': '未运行', 'detail': '启用本地网络节点后显示配置状态。'}
         try:
-            config = json.loads(self.config_path.read_text(encoding='utf-8'))
+            path = self._egress.path if self._egress.path.exists() else self.config_path
+            config = json.loads(path.read_text(encoding='utf-8'))
             outbounds = config['outbounds']
             if not isinstance(outbounds, list) or not outbounds:
                 raise ValueError('invalid outbounds')
@@ -266,10 +319,69 @@ class XrayService:
             return {'tcp': '无法确认', 'udp': '无法确认', 'detail': '当前出口配置无法识别，请检查本地节点状态。'}
         return {'tcp': '已配置', 'udp': udp, 'detail': detail}
 
+    def _check_layout(self):
+        if os.name == 'nt' or self._combined():
+            raise ValueError('旧版合并 Xray 或不支持的平台无法隔离重置，请先离线迁移')
+        if any(p.is_symlink() for p in (self._front.path, self._front.lease, self._front.ready,
+                                         self._front.stop_request, self._fence)):
+            raise ValueError('Xray 入口运行文件不能为符号链接')
+        if os.path.lexists(self._front.path.with_suffix('.pid')):
+            raise ValueError('Xray 入口存在未知 PID 文件，无法确认所有权')
+        if self._front.path.exists():
+            config = json.loads(self._front.path.read_bytes())
+            inbounds = config.get('inbounds') if isinstance(config, dict) else None
+            if not (isinstance(inbounds, list) and len(inbounds) == 1 and
+                    isinstance(inbounds[0], dict) and inbounds[0].get('protocol') == 'vless'):
+                raise ValueError('无法确认 Xray 是独立 VLESS 入口')
+        self._front.check_owner()
+
+    @staticmethod
+    def _identity(settings):
+        return hashlib.sha256(json.dumps([settings.get('uuid'), settings.get('short_id')]).encode()).hexdigest()
+
+    def reset_preflight(self, settings):
+        try:
+            with self._transaction():
+                self._check_layout()
+                if settings.get('enabled'):
+                    front, egress, _ = self._split_configs(settings)
+                    if not self._egress.matches(egress):
+                        raise ValueError('共享 SOCKS 出口尚未运行或配置不匹配')
+                    self._front.validate(front, self.binary)
+        except (OSError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            raise ValueError('无法确认 Xray 入口可独立重置') from exc
+
+    def reset_stop(self):
+        with self._transaction():
+            self._check_layout()
+            _atomic_write(self._fence, b'pending')
+            self._front.stop()
+            self._front.path.unlink(missing_ok=True)
+
+    def reset_apply(self, settings):
+        with self._transaction():
+            self._check_layout()
+            _atomic_write(self._fence, b'pending')
+            if settings.get('enabled'):
+                front, egress, link = self._split_configs(settings)
+                if not self._egress.matches(egress):
+                    raise ValueError('共享 SOCKS 出口尚未运行或配置不匹配')
+                self._front.apply(front, self.binary, rollback=False)
+                if not self._front.matches(front):
+                    raise ValueError('无法验证新的 Xray 入口配置')
+            else:
+                self._front.stop()
+                self._front.path.unlink(missing_ok=True)
+                link = ''
+            _atomic_write(self._fence, self._identity(settings).encode())
+            return link
+
     def running(self):
         if os.name == 'nt':
             return False
         with self._lock:
+            if not self._combined():
+                return self._front.running()
             if self._process is not None and self._process.poll() is None:
                 return True
             pid = self._read_pid()
@@ -283,11 +395,37 @@ class XrayService:
             return True
 
     def apply(self, settings, *, rollback=True):
-        with self._lock:
+        with self._transaction():
             if os.name == 'nt':
                 if settings.get('enabled'):
                     raise ValueError('Windows 原生环境暂不支持本地网络节点，请使用 WSL 2 或 Docker')
                 return ''
+            if self._fence.exists() and self._fence.read_text() != self._identity(settings):
+                raise ValueError('重置期间或凭据过期，拒绝应用 Xray 配置')
+            if not self._combined():
+                if not settings.get('enabled'):
+                    for core in (self._front, self._egress):
+                        core.stop()
+                        core.path.unlink(missing_ok=True)
+                    return ''
+                front, egress, link = self._split_configs(settings)
+                changed = not self._egress.matches(egress)
+                previous = self._egress.path.read_bytes() if changed and rollback and self._egress.running() else None
+                if changed:
+                    self._egress.apply(egress, self.binary, rollback)
+                try:
+                    self._front.apply(front, self.binary, rollback)
+                except (ValueError, OSError):
+                    if changed and rollback:
+                        if previous is None:
+                            self._egress.stop()
+                            self._egress.path.unlink(missing_ok=True)
+                        else:
+                            self._egress.apply(json.loads(previous), self.binary, rollback=False)
+                    raise
+                return link
+            if self._front.path.exists() or self._egress.path.exists():
+                raise ValueError('Xray 新旧配置并存，请先离线迁移')
             if settings.get('enabled'):
                 config, link = self.build(settings)
                 payload = json.dumps(config, ensure_ascii=False, indent=2).encode('utf-8')
@@ -317,6 +455,8 @@ class XrayService:
                 )
             except (OSError, subprocess.SubprocessError):
                 raise ValueError('Xray 配置校验失败，请检查内核版本和节点参数') from None
+            if self._alive_locked() and (self._process is None or self._process.poll() is not None):
+                raise ValueError('无法确认旧版 Xray 进程所有权，请先离线停止')
             if rollback and self._alive_locked() and self.config_path.is_file():
                 shutil.copy2(self.config_path, previous)
             os.replace(candidate, self.config_path)
@@ -338,11 +478,24 @@ class XrayService:
     def stop(self):
         if os.name == 'nt':
             return
-        with self._lock:
-            self._stop_locked()
+        with self._transaction():
+            if not self._combined():
+                self._front.stop()
+                self._egress.stop()
+            else:
+                self._stop_locked()
 
     def restart(self):
-        with self._lock:
+        with self._transaction():
+            if self._fence.exists() and self._fence.read_text() == 'pending':
+                raise ValueError('重置期间拒绝重启 Xray')
+            if not self._combined():
+                if not self._front.running() or not self._egress.running():
+                    raise ValueError('这个内核没有在运行，请先启动')
+                for core in (self._egress, self._front):
+                    core.stop()
+                    core.start(self.binary)
+                return
             if not self._alive_locked():
                 raise ValueError('这个内核没有在运行，请先启动')
             self._restart_locked()
@@ -405,26 +558,14 @@ class XrayService:
 
     def _stop_locked(self):
         if self._process is not None and self._process.poll() is None:
-            self._terminate(self._process.pid)
+            self._process.terminate()
             try:
                 self._process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                self._kill(self._process.pid)
+                self._process.kill()
                 self._process.wait(timeout=5)
-        else:
-            pid = self._read_pid()
-            if pid is not None:
-                self._terminate(pid)
-                for _ in range(20):
-                    try:
-                        os.kill(pid, 0)
-                    except OSError:
-                        break
-                    else:
-                        import time
-                        time.sleep(0.1)
-                else:
-                    self._kill(pid)
+        elif self._alive_locked():
+            raise ValueError('无法确认旧版 Xray 进程所有权，请先离线停止')
         self._process = None
         self._clear_pid()
         if self._metrics_dir is not None:
@@ -447,19 +588,173 @@ class XrayService:
         except OSError:
             pass
 
-    @staticmethod
-    def _terminate(pid):
+
+def _atomic_write(path, payload):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        candidate = Path(handle.name)
         try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
+            handle.write(payload)
+            handle.flush()
+            os.replace(candidate, path)
+        finally:
+            candidate.unlink(missing_ok=True)
+
+
+class _IsolatedCore:
+    """An inherited flock covers fork/exec, even if the router dies before recording a PID."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lease = path.with_suffix('.lease')
+        self.ready = path.with_suffix('.ready')
+        self.stop_request = path.with_suffix('.stop')
+        self.guard = None
+
+    def occupied(self):
+        import fcntl
+        try:
+            handle = self.lease.open('rb')
+        except FileNotFoundError:
+            if any(os.path.lexists(p) for p in (self.path, self.ready, self.path.with_suffix('.pid'))):
+                raise ValueError('Xray 缺少运行锁，无法确认进程已停止')
+            return False
+        with handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def running(self):
+        import fcntl
+        if not self.occupied() or self.stop_request.exists():
+            return False
+        try:
+            with self.ready.open('rb') as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
             pass
+        except BlockingIOError:
+            return True
+        return False
+
+    def check_owner(self):
+        if self.occupied() and self.lease.read_bytes() != hashlib.sha256(self.path.read_bytes()).digest():
+            raise ValueError('无法验证独立 Xray 进程的启动配置')
+
+    def matches_bytes(self, payload):
+        try:
+            return (self.running() and self.ready.read_bytes() == hashlib.sha256(payload).digest()
+                    and self.path.read_bytes() == payload)
+        except FileNotFoundError:
+            return False
 
     @staticmethod
-    def _kill(pid):
+    def payload(config):
+        return json.dumps(config, ensure_ascii=False, indent=2).encode()
+
+    def matches(self, config):
+        return self.matches_bytes(self.payload(config))
+
+    def validate(self, config, binary):
+        if not binary:
+            raise ValueError('未找到 Xray，请安装后设置 HOPWORLD_XRAY')
+        with tempfile.NamedTemporaryFile(dir=self.path.parent, suffix='.json') as candidate:
+            candidate.write(self.payload(config))
+            candidate.flush()
+            try:
+                subprocess.run([binary, 'run', '-test', '-c', candidate.name], check=True, timeout=5,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ValueError('Xray 配置校验失败，请检查内核版本和节点参数') from exc
+
+    def apply(self, config, binary, rollback):
+        payload = self.payload(config)
+        if self.matches_bytes(payload):
+            return
+        self.validate(config, binary)
+        previous = self.path.read_bytes() if rollback and self.running() else None
+        self.stop()
+        self.lease.touch(mode=0o600, exist_ok=True)
+        _atomic_write(self.path, payload)
         try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
+            self.start(binary)
+        except (OSError, ValueError) as exc:
+            self.stop()
+            if previous is not None:
+                _atomic_write(self.path, previous)
+                self.start(binary)
+                raise ValueError('Xray 启动失败。已恢复原有 Xray 服务') from exc
+            self.path.unlink(missing_ok=True)
+            raise
+
+    def start(self, binary):
+        import fcntl
+        self.ready.unlink(missing_ok=True)
+        self.stop_request.unlink(missing_ok=True)
+        with self.lease.open('r+b') as lease, _capture_log(self.path.with_suffix('.log')) as log:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lease.write(hashlib.sha256(self.path.read_bytes()).digest())
+            lease.truncate()
+            lease.flush()
+            # The supervisor stays the direct parent. Reconnecting routers never signal a recorded PID.
+            entry = ('import sys; sys.path.insert(0, sys.argv.pop(1)); '
+                     'from router.xray_service import _supervise; _supervise(*sys.argv[1:])')
+            self.guard = subprocess.Popen(
+                [sys.executable, '-IB', '-c', entry, str(Path(__file__).resolve().parents[1]),
+                 str(self.path), str(binary), str(lease.fileno())], pass_fds=(lease.fileno(),),
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            if self.guard.poll() is not None:
+                break
+            if self.matches_bytes(self.path.read_bytes()):
+                return
+            time.sleep(.05)
+        raise ValueError('Xray 启动后未就绪，请检查配置和端口占用')
+
+    def stop(self):
+        if self.occupied():
+            self.stop_request.touch(mode=0o600)
+            deadline = time.monotonic() + 8
+            while self.occupied():
+                if time.monotonic() >= deadline:
+                    raise ValueError('无法证明 Xray 进程已停止')
+                time.sleep(.05)
+        if self.guard is not None:
+            self.guard.wait(timeout=2)
+            self.guard = None
+        self.ready.unlink(missing_ok=True)
+        self.stop_request.unlink(missing_ok=True)
+
+
+def _supervise(config, binary, lease_fd):
+    core = _IsolatedCore(Path(config))
+    digest = hashlib.sha256(core.path.read_bytes()).digest()
+    # Both processes retain the lease. A dead supervisor with a live orphan fails closed.
+    with subprocess.Popen([binary, 'run', '-c', config], pass_fds=(int(lease_fd),)) as child:
+        try:
+            child.wait(timeout=.5)
+            return
+        except subprocess.TimeoutExpired:
             pass
+        try:
+            import fcntl
+            with core.ready.open('xb') as ready:
+                ready.write(digest)
+                ready.flush()
+                fcntl.flock(ready, fcntl.LOCK_EX)
+                while child.poll() is None and not core.stop_request.exists():
+                    time.sleep(.1)
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+            core.ready.unlink(missing_ok=True)
 
 
 def _capture_log(path):

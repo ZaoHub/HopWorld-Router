@@ -1,6 +1,7 @@
 """Manage a single authenticated frp client for published node listeners."""
 
 import base64
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
@@ -125,3 +126,59 @@ class RelayClient(CoreProcess):
             if secret:
                 text = text.replace(secret, '[已隐藏]')
         return text
+
+
+_FRPS_COUNTER = re.compile(
+    r'frp_server_traffic_(in|out)(?:_total)?\{name="([a-zA-Z0-9_-]+)",type="(tcp|udp)"\} ([0-9.eE+-]+)'
+)
+
+
+def parse_frps_metrics(payload):
+    epoch = ''
+    readings = {}
+    for line in payload.splitlines():
+        if line.startswith('process_start_time_seconds '):
+            try:
+                started = Decimal(line.split()[1])
+                if started.is_finite() and started > 0:
+                    epoch = str(started.normalize())
+            except (IndexError, InvalidOperation):
+                continue
+        if match := _FRPS_COUNTER.fullmatch(line):
+            direction, name, transport, raw = match.groups()
+            try:
+                count = Decimal(raw)
+                if not 0 <= count < Decimal(2**63) or count != count.to_integral_value():
+                    continue
+            except InvalidOperation:
+                continue
+            readings.setdefault((name, transport), {})[direction] = int(count)
+    return {(name, transport): (epoch, row['in'], row['out'])
+            for (name, transport), row in readings.items() if epoch and len(row) == 2}
+
+
+def frps_metrics():
+    # Access frps on the same host or through a loopback-only operator-managed tunnel.
+    try:
+        port = int(os.environ.get('HOPWORLD_FRPS_METRICS_PORT', '0'))
+    except ValueError:
+        return {}
+    if not 1 <= port <= 65535:
+        return {}
+    user = os.environ.get('HOPWORLD_FRPS_METRICS_USER', '')
+    password = os.environ.get('HOPWORLD_FRPS_METRICS_PASSWORD', '')
+    headers = {}
+    if user or password:
+        headers['Authorization'] = 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()
+    connection = HTTPConnection('127.0.0.1', port, timeout=1)
+    try:
+        connection.request('GET', '/metrics', headers=headers)
+        with connection.getresponse() as response:
+            if response.status != 200:
+                return {}
+            payload = response.read(2**20 + 1)
+        return parse_frps_metrics(payload.decode('ascii', errors='replace')) if len(payload) <= 2**20 else {}
+    except (HTTPException, OSError):
+        return {}
+    finally:
+        connection.close()

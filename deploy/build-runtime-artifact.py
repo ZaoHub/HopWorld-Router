@@ -49,7 +49,7 @@ def _iter_files():
             continue
         if relative in INCLUDE_FILES or any(relative.startswith(prefix) for prefix in INCLUDE_PREFIXES):
             if (relative.startswith('router/') and path.suffix not in {'.py', '.css', '.html', '.js', '.png'}
-                    and relative != 'router/components/catalog.json'):
+                    and relative not in {'router/components/catalog.json', 'router/core-lock.json'}):
                 continue
             yield relative, path
 

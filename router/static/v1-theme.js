@@ -221,7 +221,7 @@
     let ambientNode = null;
     let bound = false;
     let paused = false;
-    let visibleCanvases = typeof WeakSet === 'function' ? new WeakSet() : null;
+    const offscreenCanvases = new WeakSet();
 
     function documentOf(runtimeDoc) {
       return runtimeDoc || opts.document || (typeof document !== 'undefined' ? document : null);
@@ -253,6 +253,7 @@
       map.forEach(entry => {
         if (entry && entry.raf != null) cancelFrame(entry.raf);
         if (entry && entry.timer != null) clearTimeout(entry.timer);
+        entry?.finish?.();
       });
       map.clear();
     }
@@ -357,27 +358,37 @@
       if (success && previous !== 'unknown') {
         target.classList.add('nf-status-ok');
         const timer = setTimeout(() => target.classList.remove('nf-status-ok'), 560);
-        metricTimers.set('status-ok:' + key, {timer});
+        metricTimers.set('status-ok:' + key, {timer, finish: () => target.classList.remove('nf-status-ok')});
         return {triggered: true, kind: 'ok', state: next};
       }
       if (failed) {
         target.classList.add('nf-status-error');
         const timer = setTimeout(() => target.classList.remove('nf-status-error'), 560);
-        metricTimers.set('status-err:' + key, {timer});
+        metricTimers.set('status-err:' + key, {timer, finish: () => target.classList.remove('nf-status-error')});
         return {triggered: true, kind: 'error', state: next};
       }
       return {triggered: false, state: next};
     }
 
+    function flashCoreStatus(target, doc) {
+      if (!shouldAnimate(doc)) return;
+      target.classList.add('nf-core-status-change');
+      const clear = () => target.classList.remove('nf-core-status-change');
+      target.addEventListener('animationend', clear, {once: true});
+      target.addEventListener('animationcancel', clear, {once: true});
+    }
+
     function liveChartSamples(id, samples, redraw, doc) {
       const real = samples || [];
       const ms = duration(CHART_MS, doc);
+      const canvas = documentOf(doc)?.getElementById?.(id);
       const entry = charts.get(id) || {real: null, from: null, to: null, start: 0, raf: null, redraw: null, display: null};
       entry.redraw = redraw || entry.redraw;
-      if (!ms || paused || !shouldAnimate(doc)) {
+      if (!ms || paused || !shouldAnimate(doc) || offscreenCanvases.has(canvas)) {
         if (entry.raf != null) cancelFrame(entry.raf);
         entry.raf = null;
         entry.real = real;
+        entry.to = real;
         entry.display = real;
         charts.set(id, entry);
         return real;
@@ -402,7 +413,7 @@
       const tick = () => {
         const current = charts.get(id);
         if (!current || current.to !== real) return;
-        const t = Math.min(1, (now() - current.start) / ms);
+        const t = offscreenCanvases.has(canvas) ? 1 : Math.min(1, (now() - current.start) / ms);
         current.display = t >= 1 ? real : interpolateChartSamples(current.from, current.to, ease(t));
         if (t >= 1) {
           current.raf = null;
@@ -442,36 +453,42 @@
       if (fromEmpty) {
         node.textContent = next;
         node.classList.add('nf-metric-enter');
-        const timer = setTimeout(() => node.classList.remove('nf-metric-enter'), ms);
-        metricTimers.set(key, {timer});
+        const finish = () => node.classList.remove('nf-metric-enter');
+        metricTimers.set(key, {timer: setTimeout(finish, ms), finish});
         return next;
       }
       const fromNum = parseMetricNumber(previous);
       const toNum = parseMetricNumber(next);
       if (fromNum && toNum && fromNum.suffix === toNum.suffix) {
         node.classList.add('nf-metric-change');
+        const finish = () => {
+          node.textContent = next;
+          node.classList.remove('nf-metric-change');
+        };
         const start = now();
         const tick = () => {
           const t = Math.min(1, (now() - start) / ms);
           node.textContent = t >= 1 ? next : String(Math.round(lerp(fromNum.value, toNum.value, ease(t)))) + toNum.suffix;
           if (t >= 1) {
-            node.textContent = next;
-            node.classList.remove('nf-metric-change');
+            finish();
             metricTimers.delete(key);
             return;
           }
-          metricTimers.set(key, {raf: requestFrame(tick)});
+          metricTimers.set(key, {raf: requestFrame(tick), finish});
         };
-        metricTimers.set(key, {raf: requestFrame(tick)});
+        metricTimers.set(key, {raf: requestFrame(tick), finish});
         return next;
       }
       node.style.opacity = '0';
-      const timer = setTimeout(() => {
+      const finish = () => {
         node.textContent = next;
         node.style.opacity = '1';
+      };
+      const timer = setTimeout(() => {
+        finish();
         metricTimers.delete(key);
       }, Math.min(ms / 2, 240));
-      metricTimers.set(key, {timer});
+      metricTimers.set(key, {timer, finish});
       return next;
     }
 
@@ -491,6 +508,7 @@
         return next;
       }
       const start = now();
+      const finish = () => paint(next, color);
       const tick = () => {
         const t = Math.min(1, (now() - start) / ms);
         const shown = t >= 1 ? next : lerp(prev, next, ease(t));
@@ -499,9 +517,9 @@
           ringTimers.set(dial, {value: next, color});
           return;
         }
-        ringTimers.set(dial, {value: next, color, raf: requestFrame(tick)});
+        ringTimers.set(dial, {value: next, color, raf: requestFrame(tick), finish});
       };
-      ringTimers.set(dial, {value: next, color, raf: requestFrame(tick)});
+      ringTimers.set(dial, {value: next, color, raf: requestFrame(tick), finish});
       return next;
     }
 
@@ -529,18 +547,16 @@
     function watchCanvas(canvas, doc) {
       const root = documentOf(doc);
       const w = windowOf();
-      if (!canvas || !w || typeof w.IntersectionObserver !== 'function') return;
+      if (!canvas || currentTheme(root) !== 'neon-fusion' || !w || typeof w.IntersectionObserver !== 'function') return;
       if (observers.some(item => item.canvas === canvas)) return;
       let observer = observers.find(item => item.type === 'canvas')?.observer;
       if (!observer) {
         observer = new w.IntersectionObserver(records => {
           records.forEach(record => {
-            if (visibleCanvases) {
-              if (record.isIntersecting) visibleCanvases.add(record.target);
-              else visibleCanvases.delete(record.target);
-            }
+            if (record.isIntersecting) offscreenCanvases.delete(record.target);
+            else offscreenCanvases.add(record.target);
           });
-        }, {threshold: 0.05});
+        }, {threshold: 0});
         observers.push({type: 'canvas', observer, canvas: null});
       }
       observer.observe(canvas);
@@ -555,6 +571,12 @@
       const onVisibility = () => setPaused(!!root.hidden, root);
       root.addEventListener('visibilitychange', onVisibility);
       listeners.push({target: root, type: 'visibilitychange', fn: onVisibility});
+      const reducedMotion = windowOf()?.matchMedia?.('(prefers-reduced-motion: reduce)');
+      if (reducedMotion?.addEventListener) {
+        const onMotionChange = () => sync(root);
+        reducedMotion.addEventListener('change', onMotionChange);
+        listeners.push({target: reducedMotion, type: 'change', fn: onMotionChange});
+      }
     }
 
     function unbindLifecycle() {
@@ -581,6 +603,7 @@
       if (theme === 'neon-fusion') bindLifecycle(root);
       if (settings.intro && theme === 'neon-fusion') playIntro(root, effective);
       if (theme !== 'neon-fusion') {
+        unbindLifecycle();
         setPaused(false, root);
         cancelMap(charts);
         cancelMap(metricTimers);
@@ -589,7 +612,15 @@
         const topbar = root && root.querySelector && root.querySelector('.topbar');
         if (topbar) topbar.classList.remove('nf-intro');
         introPlayed = false;
-      } else if (root && root.hidden) setPaused(true, root);
+      } else {
+        setPaused(!!root?.hidden, root);
+        if (effective.mode === 'off') {
+          cancelMap(charts);
+          cancelMap(metricTimers);
+          cancelMap(ringTimers);
+          if (introTimer) { clearTimeout(introTimer); introTimer = null; }
+        }
+      }
       syncControls(root, effective, theme);
       return effective;
     }
@@ -608,6 +639,7 @@
 
     function teardown(doc) {
       const root = documentOf(doc);
+      unbindLifecycle();
       cancelMap(charts);
       cancelMap(metricTimers);
       cancelMap(ringTimers);
@@ -625,6 +657,7 @@
       shouldAnimate,
       currentEffective,
       noteStatus,
+      flashCoreStatus,
       liveChartSamples,
       interpolateChartSamples,
       canLerpChart,

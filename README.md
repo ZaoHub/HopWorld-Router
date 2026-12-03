@@ -320,13 +320,18 @@ python3 -m router.database_backup /path/to/data/router.db-before-hw-comp-1.db --
 
 K7 WireGuard 使用独立接口、现有 HW-NET-1 租约和单独的密钥引用。后台从「内核管理 → WireGuard → 接入与上游」进入。默认仅提供管理功能，显式启用 Linux 专用网络命名空间后可验证双后端的隧道与握手。部署条件、API 和当前验收范围见 [HW-WG-1](docs/wireguard/e2e-report.md)。
 
-
 ```sh
 python3 -m unittest discover -s tests -p 'test_components.py'
 HOPWORLD_TEST_COMPONENT_JOBS=1 HOPWORLD_TEST_DUAL_STACK=1 PYTHONPATH=. python3 tests/e2e_independent_cores.py
 ```
 
 2026-12-02 在 macOS ARM64 使用官方发行二进制验证 K1 sing-box 1.14.7、K2 Xray 26.11.9、K3 mihomo 1.19.34、K4 Hysteria 2.14.0、K5 shadowsocks-rust 1.25.0、K6 TUIC Server 1.0.0。六个组件均通过任务启动和停止、IPv4/IPv6 回环认证 TCP/UDP 往返，以及独立进程和订阅兼容测试。TUIC Server 1.0.0 另通过真实发行包的任务安装与校验回滚。Chrome 在 1440 px、390 px 验证了目录、搜索和详情交互。Linux、外网真实链路、多组件路由互操作及 K7 VPN 接入仍待验收。
+2026-12-02 在 Ubuntu 22.04 x86_64 服务器复验 1.0.7（运行时 `f19b0d7`）。生产库包含 14 个组件条目和 7 张组件表。迁移前快照权限为 0600，完整性检查通过；与当前库比对，五份既有发布配置和两个订阅令牌均保留。匿名访问组件 API 返回 401。在隔离网络中复用生产二进制验证 K1–K6 经组件任务启停、IPv4/IPv6 认证 TCP/UDP 往返及进程隔离。另外验证 TUIC Server 1.0.0 的真实安装和回滚，以及六项组件测试。使用同一部署版启动隔离管理实例，Chrome 1440 px 和 390 px 均通过登录、目录、搜索和五页签验证。公网 IPv4 通过 K1 Hysteria 2、K1 TUIC、K2 VLESS、K3 Shadowsocks 和 K5 Shadowsocks。K2/K3/K5 的公网 IPv6 代理请求未通过，服务器对实际 IPv6 默认网关的邻居解析失败。生产 K4 通过本机原生客户端验证，实例只监听回环。K6 公网无生产实例可测。Mihomo 的隔离原生客户端 HTTP 探测返回 502，同一轮 HTTPS 与独立 TCP/UDP 往返通过。K7 组件适配存在，当前主机无 WireGuard 工具和实例，公网与客户端验收归第 9 项。
+
+2026-12-02 公网 IPv6 修复复测。旧自动生成地址的入站流量未到达服务器。确认链路本地网关和既有静态地址双向可达后，在 `eth0` 配置了永久 IPv6 邻居及带首选源地址的 IPv6 默认路由。已写入 systemd-networkd 的 IPv6 配置片段，并在线验证发布地址自动刷新。外部客户端从实际订阅读取 K2、K3、K5，分别通过 IPv4 和 IPv6 取得 Google HTTPS 204。生产 Router 进程保持运行，本次验证未执行重启。
+
+2026-12-03 完成 K4、K6 与探测复验。启用原生 Hysteria 2 的 UDP 8442 双栈公网监听，部署已校验的独立 TUIC Server 1.0.0，使用现有 IPv4 管理证书和 UDP 8446。外部原生客户端从实时订阅读取配置，K4 IPv4、IPv6 和 K6 IPv4 均取得 HTTPS 204。Mihomo 在 TCP 监听就绪后等待 300 ms，60 次隔离冷启动 HTTP 探测、六内核原生 HTTP/HTTPS 与双栈 TCP/UDP 联测、10 次生产节点 HTTP 探测均通过。服务器已启用独立的本地热修运行目录，保留上一运行目录供回滚。当前 K6 的公网证书覆盖 IPv4。
+
 
 ### 打开管理页
 
@@ -361,6 +366,10 @@ ss -lntp | grep 8443
 ```sh
 python3 -m router.direct_diagnostics router.example.com --https-port 9443
 ```
+分别在独立的 IPv4 或 IPv6 探测端加 `--family 4` 或 `--family 6`。如果已通过监听状态、防火墙日志或转发配置核实原因，可用 `--local-evidence evidence.json` 把证据和探测结果合并，例如 `{"203.0.113.20":{"tcp:443":{"nat_unmapped":true}}}`。支持 `not_listening`、`host_firewall`、`router_firewall`、`nat_unmapped`、`provider_filter`。证据不足时报告 `unconfirmed`。
+
+在 Debian / Ubuntu 同时配置域名和公网 IP 时，使用 `bash deploy/hopworld-enable-public-admin.sh router.example.com <公网IP>`。Nginx 用 SNI 匹配域名证书，直接访问 IP 时使用公网 IP 的 SAN 证书。证书续签部署经过配置检查和重载，失败会恢复上一份证书。
+
 
 双栈域名使用 A 与 AAAA。IPv6-only 入口仅直接服务有 IPv6 连通性的客户端，IPv6 通常需要放行路由器和主机的入站防火墙。网站与 Hysteria 2 可分别使用 TCP 443 和 UDP 443。
 

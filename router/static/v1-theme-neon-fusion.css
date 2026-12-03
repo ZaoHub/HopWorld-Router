@@ -898,6 +898,23 @@ html[data-theme="neon-fusion"] .nf-status-error::after {
 html[data-theme="neon-fusion"] .nf-status-ok::after { background: radial-gradient(circle, rgba(62, 230, 160, 0.45), transparent 70%); }
 html[data-theme="neon-fusion"] .nf-status-error::after { background: radial-gradient(circle, rgba(255, 107, 154, 0.5), transparent 70%); }
 
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme="neon-fusion"]:is([data-nf-motion="subtle"], [data-nf-motion="full"]):not([data-nf-paused])
+    :is([data-v1-view="overview"], [data-v1-view="cores"]):not([hidden]) .nf-core-status-change {
+    position: relative;
+  }
+  html[data-theme="neon-fusion"]:is([data-nf-motion="subtle"], [data-nf-motion="full"]):not([data-nf-paused])
+    :is([data-v1-view="overview"], [data-v1-view="cores"]):not([hidden]) .nf-core-status-change::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border: 1px solid currentColor;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: hw-neon-status-flash 520ms ease-out 1 forwards;
+  }
+}
+
 html[data-theme="neon-fusion"][data-nf-motion="full"] .v1-dialog[open],
 html[data-theme="neon-fusion"][data-nf-motion="subtle"] .v1-dialog[open] {
   animation: hw-neon-enter 200ms ease-out;

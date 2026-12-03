@@ -16,6 +16,7 @@
   const jobs = new Map();
   const submitting = new Set();
   const results = new Map();
+  const serviceStates = new Map();
   let category = '', selected = '', selectedTab = 0, detail, tabData, catalogRequest = 0, detailRequest = 0;
   let categories = {}, adapterStates = {}, offset = 0, listTimer;
   let logSource = '', logLevel = '', logOffset = 0;
@@ -80,6 +81,9 @@
     const runtime = item.runtime;
     const active = runtime.service_state === 'running';
     const id = item.component_id;
+    const state = runtime.service_state;
+    const previous = serviceStates.get(id);
+    serviceStates.set(id, state);
     const el = node('article', null, 'card v1-component-card');
     const header = node('div', null, 'v1-core-head');
     const mark = node('span', /^K\d$/.test(id) ? id : item.display_name_en.slice(0, 2).toUpperCase(), 'v1-component-mark');
@@ -100,8 +104,14 @@
     } else {
       toolbar.append(button('安装', () => confirmJob(item, 'install'), busy(id) || !item.requirements?.install_allowed));
     }
-    el.append(header, node('p', item.summary_zh), facts(Object.entries(item.technical_summary)),
-      node('p', `${adapterStates[item.adapter_status]} · ${states[runtime.service_state]} · ${runtime.installed_version || '版本未读取'}`),
+    const status = node('span', states[state]);
+    if (Object.hasOwn(states, previous) && Object.hasOwn(states, state) &&
+        previous !== 'unknown' && state !== 'unknown' && previous !== state && !byId('catalog').closest('[hidden]')) {
+      window.hopworldTheme?.motion?.flashCoreStatus?.(status, document);
+    }
+    const runtimeLine = node('p');
+    runtimeLine.append(adapterStates[item.adapter_status] + ' · ', status, ' · ' + (runtime.installed_version || '版本未读取'));
+    el.append(header, node('p', item.summary_zh), facts(Object.entries(item.technical_summary)), runtimeLine,
       node('p', runtime.latest_probe_at == null ? runtime.evidence : `本机探测 · ${date(runtime.latest_probe_at)}`, 'field-hint'));
     if (item.requirements?.reason) el.append(node('p', item.requirements.reason, 'field-hint'));
     if (results.has(id)) el.append(node('p', results.get(id), 'field-hint'));

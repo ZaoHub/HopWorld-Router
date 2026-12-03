@@ -167,7 +167,7 @@ if __name__ == '__main__':
     main()
 
 
-def wireguard_rules(interface, table, owner, leases):
+def wireguard_rules(interface, table, owner, leases, routes=(), outbound_mark=None):
     """Guard only this K7 interface in its dedicated network namespace."""
     interface_name(interface)
     if not re.fullmatch(r'hwg_[0-9a-f]{10}', table) or not re.fullmatch(r'hopworld-k7:[0-9a-f]{32}', owner):
@@ -182,20 +182,82 @@ def wireguard_rules(interface, table, owner, leases):
         name = f'lease{len(sets)}'
         sets.append(f'set {name} {{ type {addr_type}; flags timeout; elements = {{ {src} timeout {seconds}s }}; }}')
         allow.append(f'iifname "{interface}" {family} saddr @{name} {family} daddr {dst} {icmp} type echo-request accept')
+    classify, dns, forward, nat = [], [], [], []
+    output = ""
+    if outbound_mark is not None:
+        if type(outbound_mark) is not int or not 0x40000000 <= outbound_mark < 0x50000000:
+            raise ValueError('Invalid WireGuard exit mark')
+        output = f'oifname "{interface}" meta mark {outbound_mark} ct direction original ct mark set {outbound_mark}'
+        allow.append(f'iifname "{interface}" ct direction reply ct state established,related ct mark {outbound_mark} accept')
+        forward.extend((
+            f'oifname "{interface}" ct direction original ct mark {outbound_mark} accept',
+            f'iifname "{interface}" ct direction reply ct state established,related ct mark {outbound_mark} accept',
+        ))
+    excluded = ('{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, '
+                '192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, '
+                '198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }')
+    for address, gateway, seconds, name, tag, source, resolver, udp_ok, mss in routes:
+        for ip in address, gateway, source, resolver:
+            ipaddress.IPv4Address(ip)
+        interface_name(name)
+        if (type(tag) is not int or not 0x40000000 <= tag < 0x50000000 or type(seconds) is not int
+                or seconds <= 0 or type(mss) is not int or not 1240 <= mss <= 1380):
+            raise ValueError('Invalid WireGuard route')
+        lease = f'route{len(classify)}'
+        sets.append(f'set {lease} {{ type ipv4_addr; flags timeout; elements = {{ {address} timeout {seconds}s }}; }}')
+        ingress = f'iifname "{interface}" ip saddr @{lease}'
+        pair = f'{ingress} oifname "{name}" ct direction original ct mark {tag}'
+        classify.append(f'{ingress} ct mark 0 ct mark set {tag}')
+        classify.append(f'{ingress} ct mark {tag} meta mark set {tag}')
+        dns_protocols = '{ tcp, udp }' if udp_ok else 'tcp'
+        dns.append(f'{ingress} ct mark {tag} ip daddr {gateway} meta l4proto {dns_protocols} th dport 53 dnat ip to {resolver}')
+        reply = f'iifname "{name}" oifname "{interface}" ip daddr @{lease} ct direction reply ct mark {tag}'
+        clamp = f'tcp flags & syn == syn tcp option maxseg size > {mss} tcp option maxseg size set {mss}'
+        forward.extend((
+            f'{pair} {clamp}',
+            f'{reply} {clamp}',
+            f'{pair} ct status dnat ip daddr {resolver} meta l4proto {dns_protocols} th dport 53 accept',
+            f'{pair} meta l4proto {{ tcp, udp }} th dport {{ 53, 853 }} drop',
+            f'{pair} ip daddr != {excluded} meta l4proto {"{ tcp, udp, icmp }" if udp_ok else "{ tcp, icmp }"} accept',
+            f'{reply} ct state established,related accept',
+        ))
+        nat.append(f'{pair} snat ip to {source}')
     objects = '\n'.join(sets)
+    forwarding = '\n'.join(forward)
+    prerouting = '\n'.join(classify)
+    destination_nat = '\n'.join(dns)
+    source_nat = '\n'.join(nat)
     inputs = '\n'.join(allow)
     return f'''add table inet {table}
 delete table inet {table}
 table inet {table} {{
     comment "{owner}"
     {objects}
+    chain owner_{owner.split(':')[1]} {{ }}
     chain input {{
         type filter hook input priority filter; policy accept;
         {inputs}
         iifname "{interface}" counter drop
     }}
+    chain probe {{
+        type filter hook output priority mangle; policy accept;
+        {output}
+    }}
+    chain classify {{
+        type filter hook prerouting priority mangle; policy accept;
+        {prerouting}
+    }}
+    chain dns {{
+        type nat hook prerouting priority dstnat; policy accept;
+        {destination_nat}
+    }}
+    chain nat {{
+        type nat hook postrouting priority srcnat; policy accept;
+        {source_nat}
+    }}
     chain forward {{
         type filter hook forward priority filter; policy accept;
+        {forwarding}
         iifname "{interface}" counter drop
         oifname "{interface}" counter drop
     }}

@@ -422,6 +422,9 @@ def probe(link, binary=None, timeout=8, target='google', *, singbox_binary=None,
                     time.sleep(.05)
             else:
                 return {'status': 'failed', 'detail': f'{program} 测试客户端启动超时'}
+            if core == 'mihomo':
+                # Its HTTP listener can accept connections before the proxy is ready for requests.
+                time.sleep(.3)
             start = time.monotonic()
             if request is not None:
                 return request(port, timeout)

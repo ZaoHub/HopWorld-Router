@@ -163,6 +163,8 @@
 .v1-heading p { margin: 0; color: var(--v1-muted); font-size: 13px; }
 .v1-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .v1-view, .v1-stack { display: grid; gap: 14px; min-width: 0; }
+[data-v1-view="local-node"] .card { overflow-wrap: anywhere; }
+[data-v1-view="local-node"] button { min-height: 44px; }
 .v1-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(170px,100%),1fr)); gap: 12px; }
 #v1-core-traffic { grid-template-columns: minmax(0,1fr); }
 .v1-metric { display: flex; align-items: center; gap: 13px; padding: 13px; min-height: 84px; min-width: 0; background: linear-gradient(125deg,#132133,#101925); border: 1px solid var(--v1-border); border-radius: 10px; }
@@ -192,11 +194,11 @@ a, .text-button, .v1-panel-head a { color: var(--v1-blue); }
 input:not([type="checkbox"]), textarea, select, #local-form select, #acme-form select, .batch-bar select { background: #0c1725; border-color: #314865; color: #e8f1ff; }
 #local-form input:read-only:not([type="checkbox"]), #local-form select:disabled, input[readonly] { background: #152336; color: var(--v1-muted); }
 input::placeholder, textarea::placeholder { color: #8da0b9; }
-#local-form .local-pub-fieldset, #local-form .local-host-summary, #local-form .local-host-section:not([hidden]), #local-form .local-dns-hints, #local-form .local-protocol-status, #acme-form .local-acme-fw, .local-traffic-values>div, .system-update-banner:not([hidden]) {
+#local-form .local-pub-fieldset, #local-form .local-host-summary, #local-form .local-host-section:not([hidden]), #local-form .local-dns-hints, #local-form .local-protocol-status, #acme-form .local-acme-fw, .system-update-banner:not([hidden]) {
   background: #122236; border-color: var(--v1-border); color: #e8f1ff;
 }
-#local-form .local-pub-fieldset, #acme-form .local-acme-fw-title, #acme-form .local-acme-fw-table th, #local-form .local-dns-table th, #local-form .local-pub-legend, .system-update-banner p, .local-traffic-values span { color: var(--v1-muted); }
-#local-form .local-protocol-status p, #local-form .local-host-summary-mode, .local-traffic-values strong { color: #e8f1ff; }
+#local-form .local-pub-fieldset, #acme-form .local-acme-fw-title, #acme-form .local-acme-fw-table th, #local-form .local-dns-table th, #local-form .local-pub-legend, .system-update-banner p { color: var(--v1-muted); }
+#local-form .local-protocol-status p, #local-form .local-host-summary-mode { color: #e8f1ff; }
 #local-form .local-dns-table td, #local-form .local-dns-table th, #acme-form .local-acme-fw-table td, #acme-form .local-acme-fw-table th, .ikev2-table th, .ikev2-table td { border-color: var(--v1-border); }
 #acme-form .local-acme-fw-table tr.is-active td { background: #173252; color: #9cd3ff; }
 .ikev2-table th, .ikev2-table td { background: #101c2a; color: #dcecff; }
@@ -1096,6 +1098,9 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-net-members .v1-checkbox { justify-content: flex-start; }
 .v1-net-form .v1-actions, .v1-net-form .v1-net-wide, .v1-net-status { grid-column: 1 / -1; }
 .v1-net-form .v1-actions > button { flex: none; width: auto; min-height: 36px; padding: 0 16px; }
+.v1-view:is([data-v1-view="net-ip"], [data-v1-view="net-egress"], [data-v1-view="net-identity"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
 .v1-net-status { min-height: 1.4em; color: var(--v1-muted); }
 .v1-net-status.is-error { color: var(--v1-danger, #f0a8a8); }
 

@@ -16,6 +16,7 @@ import time
 from router.egress_guard import IP, NFT, TABLE, _check_route, _exec, interface_name, namespace_lock, render_isolated_table
 from router.gateway_namespace import create_worker, verify_worker_identity, worker_authority, worker_command
 from router.gateway_preflight import SYSCTL, TUN_DEVICE, host_preflight
+from router.gateway_status import INTERVAL, reporter
 from router.security_dns import SING_BOX_VERSION, build_secure_dns_config, endpoint_ip, valid_port, validate_resolver
 
 
@@ -213,7 +214,7 @@ def _stop(process):
             process.wait(timeout=3)
 
 
-def launch(gateway, binary, *, check_only=False):
+def launch(gateway, binary, *, check_only=False, report_status=False):
     # The namespace paths and privileged binaries are supplied by the local Linux operator.
     binary = str(Path(binary).resolve(strict=True))
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='hwr-gateway-') as directory:
@@ -228,6 +229,7 @@ def launch(gateway, binary, *, check_only=False):
         _preflight(gateway, authority, binary, str(path))
         if check_only:
             return
+        publish = stack.enter_context(reporter()) if report_status else None
         # Keep the outer guard active independently of the TUN process or the worker-side nftables.
         for namespace in (gateway.edge, gateway.worker):
             _exec(namespace, [NFT, '-f', '-'], rules=BLOCKED)
@@ -252,7 +254,28 @@ def launch(gateway, binary, *, check_only=False):
                 _route_lan(gateway, running)
                 running.callback(_exec, gateway.edge, [NFT, '-f', '-'], rules=BLOCKED)
                 _exec(gateway.edge, [NFT, '-f', '-'], rules=rules[gateway.edge])
-                print('ACTIVE_UNVERIFIED', flush=True)
+                if publish and process.poll() is None:
+                    command = [NFT, '--stateless', 'list', 'table', 'inet', TABLE]
+                    namespaces = (gateway.edge, gateway.worker)
+                    applied = [_exec(namespace, command) for namespace in namespaces]
+                    publish(True)
+                    print('ACTIVE_UNVERIFIED', flush=True)
+                    while True:
+                        try:
+                            process.wait(timeout=INTERVAL)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                current = [_exec(namespace, command) for namespace in namespaces]
+                            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                                raise ValueError('无法核验网关防火墙规则，网关保持阻断') from exc
+                            if current != applied:
+                                raise ValueError('网关防火墙规则已改变，网关保持阻断')
+                            if process.poll() is None:
+                                publish(True)
+                            continue
+                        break
+                elif not publish:
+                    print('ACTIVE_UNVERIFIED', flush=True)
                 if process.wait() != 0:
                     raise ValueError('TUN 进程已退出，网关已阻断')
         finally:
@@ -264,7 +287,10 @@ def main():
     parser.add_argument('action', choices=('preflight', 'plan', 'create-worker', 'check', 'run'))
     parser.add_argument('--config', help='网关拓扑 JSON，preflight 无需配置文件', type=Path)
     parser.add_argument('--sing-box', type=Path)
+    parser.add_argument('--report-status', action='store_true', help='run 时向本机 Router 后台发布只读状态')
     arguments = parser.parse_args()
+    if arguments.report_status and arguments.action != 'run':
+        parser.error('--report-status 仅适用于 run')
 
     def shutdown(signum, _frame):
         signal.signal(signum, signal.SIG_IGN)
@@ -288,7 +314,7 @@ def main():
             return
         if arguments.sing_box is None:
             raise ValueError('预检和运行需要提供 sing-box 程序路径')
-        launch(gateway, arguments.sing_box, check_only=arguments.action == 'check')
+        launch(gateway, arguments.sing_box, check_only=arguments.action == 'check', report_status=arguments.report_status)
         if arguments.action == 'check':
             print('CHECKED_CONFIG')
     except KeyboardInterrupt:
