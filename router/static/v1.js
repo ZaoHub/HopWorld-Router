@@ -23,6 +23,7 @@
   };
   const statuses = {running: '运行中', stopped: '已停止', unmanaged: '已安装 · 未托管', not_installed: '未安装'};
   let page = 'overview';
+  let networkNavigation;
   let system;
   let traffic;
   let coreFilter = 'all';
@@ -4814,6 +4815,10 @@
     }
     const next = requested.startsWith('cores/') ? 'cores'
       : ['ikev2-monitor', 'local-node'].includes(requested) ? 'public' : Object.hasOwn(pages, requested) ? requested : 'overview';
+    if (networkNavigation?.to === location.hash) {
+      history.replaceState({...history.state, routerNetworkFrom: networkNavigation.from}, '');
+    }
+    networkNavigation = undefined;
     if (page !== next && (page === 'overview' || next === 'overview' || page === 'nodes' || next === 'nodes')) hideOverviewSecrets();
     if (page !== next && page === 'public' && relayEditing) setRelayEditing(false);
     if (page !== next) {
@@ -4843,14 +4848,21 @@
     byId('v1-title').textContent = title;
     const headingBack = byId('v1-heading-back');
     const coreSection = requested.startsWith('cores/') ? requested.split('/')[1] : '';
-    headingBack.hidden = !coreSection;
-    if (coreSection && coreSection !== 'catalog') {
+    headingBack.hidden = !coreSection && !page.startsWith('net-');
+    if (page.startsWith('net-')) {
+      const from = history.state?.routerNetworkFrom;
+      const fallback = page === 'net-ip' || page === 'net-egress' ? '#overview' : '#net-ip';
+      const target = from || fallback;
+      headingBack.href = target;
+      headingBack.setAttribute('aria-label', `返回${pages[target.slice(1)]?.[0] || '上一页'}`);
+    } else if (coreSection && coreSection !== 'catalog') {
       headingBack.href = '#cores/catalog';
       headingBack.setAttribute('aria-label', '返回组件目录');
     } else {
       headingBack.href = '#cores';
       headingBack.setAttribute('aria-label', '返回内核管理');
     }
+    headingBack.title = headingBack.getAttribute('aria-label');
     byId('v1-menu-label').textContent = title;
     setMenu(false);
     byId('v1-subtitle').textContent = subtitle;
@@ -4860,6 +4872,11 @@
       button.dataset.v1Action = target;
       return button;
     }), ...(page === 'cores' ? coreHeadingButtons() : []));
+    if (page === 'net-ip' || page === 'net-egress') {
+      const wireguardLink = element('a', '打开 WireGuard', 'v1-network-heading-link');
+      wireguardLink.href = '#net-wireguard';
+      byId('v1-heading-actions').append(wireguardLink);
+    }
     byId('v1-heading-actions').hidden = page === 'traffic' || requested.startsWith('cores/');
     byId('v1-traffic-ranges').hidden = page !== 'traffic';
     if (window.hopworldNet && page.startsWith('net-')) window.hopworldNet.show(page);
@@ -5004,6 +5021,22 @@
   }
   if (window.hopworldStatus) renderManagement(window.hopworldStatus);
   window.addEventListener('hopworld:status', event => renderManagement(event.detail));
+  document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="#"]');
+    if (!link) return;
+    const target = link.getAttribute('href');
+    if (link.id === 'v1-heading-back') {
+      if (page.startsWith('net-') && history.state?.routerNetworkFrom) {
+        event.preventDefault();
+        history.back();
+      }
+      return;
+    }
+    if (target.startsWith('#net-') && Object.hasOwn(pages, target.slice(1)) && target !== location.hash) {
+      networkNavigation = {to: target, from: location.hash || '#overview'};
+    }
+  });
   window.addEventListener('hashchange', route);
   window.addEventListener('resize', renderCharts);
   document.addEventListener('click', event => {

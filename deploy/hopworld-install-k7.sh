@@ -26,6 +26,18 @@ if [[ ! -f /etc/systemd/system/hopworld-k7-net.service ]] &&
 fi
 
 apt-get install -y --no-install-recommends age iproute2 nftables slirp4netns wireguard-tools
+if ! command -v wireguard-go >/dev/null; then
+  if ! apt-cache show wireguard-go >/dev/null 2>&1 ||
+     ! apt-get install -y --no-install-recommends wireguard-go; then
+    echo '当前 APT 软件源未能安装 wireguard-go，K7 仍可使用 Linux 内核后端。' >&2
+  fi
+fi
+if [[ ! -c /dev/net/tun ]] && command -v modprobe >/dev/null; then
+  modprobe tun || true
+fi
+if [[ ! -c /dev/net/tun ]]; then
+  echo '主机缺少 /dev/net/tun；请检查宿主机的 TUN 模块或容器设备权限。' >&2
+fi
 getent passwd hopworld-k7 >/dev/null || useradd --system --user-group --no-create-home hopworld-k7
 install -d -m 0700 -o hopworld-k7 -g hopworld-k7 /var/lib/hopworld-k7
 if [[ ! -f /var/lib/hopworld-k7/age.identity ]]; then

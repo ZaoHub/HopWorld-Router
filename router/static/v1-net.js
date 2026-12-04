@@ -187,7 +187,7 @@
     }).sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'));
   }
 
-  function ipSettingsDialog(section, key, title, body) {
+  function netSettingsDialog(section, key, title, body) {
     const opener = element('button', title, 'primary');
     opener.type = 'button';
     opener.id = `v1-net-ip-open-${key}`;
@@ -217,8 +217,8 @@
     return link;
   }
 
-  async function refreshIp(key) {
-    await window.hopworldNet.show('net-ip');
+  async function refreshSettings(page, key) {
+    await window.hopworldNet.show(page);
     document.getElementById(`v1-net-ip-open-${key}`)?.focus();
   }
 
@@ -226,10 +226,14 @@
   const guideTargets = {
     pool: ['net-ip', '#v1-net-ip-open-pool'],
     wireguard: ['net-wireguard', '#v1-guide-wireguard'],
-    gateway: ['net-wireguard', '#v1-guide-gateway'],
-    upstream: ['net-wireguard', '#v1-guide-upstream'],
-    egress: ['net-egress', '#v1-guide-egress'],
-    egressPool: ['net-egress', '#v1-guide-egress-pool'],
+    gateway: ['net-wireguard', '#v1-net-ip-open-gateway'],
+    applyGateway: ['net-wireguard', '[data-guide-apply="inbound_gateway"]:not(:disabled)'],
+    upstream: ['net-wireguard', '#v1-net-ip-open-upstream'],
+    applyUpstream: ['net-wireguard', '[data-guide-apply="outbound_peer"]:not(:disabled)'],
+    egress: ['net-egress', '#v1-net-ip-open-egress'],
+    probe: ['net-egress', '#v1-guide-egress'],
+    runProbe: ['net-egress', '[data-guide-probe]:not(:disabled)'],
+    egressPool: ['net-egress', '#v1-net-ip-open-egress-pool'],
     pairing: ['net-identity', '#v1-guide-pair'],
     publish: ['net-ip', '#v1-net-ip-open-publish'],
   };
@@ -241,7 +245,8 @@
     const target = document.querySelector(selector);
     if (!target) return;
     target.focus();
-    if (key === 'pool' || key === 'publish') target.click();
+    if (target.getAttribute('aria-haspopup') === 'dialog' || target.hasAttribute('data-guide-apply') ||
+      target.hasAttribute('data-guide-probe')) target.click();
   }
 
   function guideAction(key, title, page) {
@@ -276,6 +281,9 @@
     const running = interfaces?.filter(item => item.actual_state === 'running');
     const hasGateway = running?.some(item => item.role === 'inbound_gateway' && poolNetworks.has(item.network_id));
     const hasUpstream = running?.some(item => item.role === 'outbound_peer');
+    const gatewayDraft = interfaces?.some(item => item.role === 'inbound_gateway' && poolNetworks.has(item.network_id));
+    const upstreamDraft = interfaces?.some(item => item.role === 'outbound_peer');
+    const hasRegisteredExit = exits.nodes.some(node => node.kind === 'wireguard_peer');
     const handshakes = [...setup.leases.keys()].filter(id => setup.peers.get(id).observed.last_handshake_at);
     const published = handshakes.map(id => setup.leases.get(id)).find(lease => {
       const policy = setup.devices.get(lease.device_id).policy;
@@ -285,9 +293,15 @@
     const steps = [
       [exits.wireguard_routing, '启用 K7 网关', '打开 WireGuard 查看主机条件。启用后刷新本引导。', 'wireguard', '查看 WireGuard'],
       [poolNetworks.size > 0, '创建虚拟 IP 地址池', '选择一个推荐网段。网关可自动分配，测试租期用 1 天。', 'pool', '创建地址池'],
-      [hasGateway, '应用接入网关', '选刚建的虚拟网络，填设备可达的 UDP 公布入口，保存草稿后到接口列表点「应用」。', 'gateway', '新建接入网关'],
-      [hasUpstream, '导入并应用 WireGuard 上游', '选目标地区的 WireGuard .conf，预览并确认导入，再到接口列表应用该上游。', 'upstream', '导入上游配置'],
-      [setup.nodes.size > 0, '登记出口并探测', '选择已应用的 WireGuard 上游及其地区。登记后点「探测」，等待已验证的 IPv4 出口。', 'egress', '登记或探测出口'],
+      [hasGateway, '应用接入网关', gatewayDraft ? '接入网关已保存。应用后等待接口显示「运行中」。'
+        : '选择刚建的虚拟网络，填写设备可达的 UDP 入口并保存草稿。',
+        gatewayDraft ? 'applyGateway' : 'gateway', gatewayDraft ? '应用接入网关' : '新建接入网关'],
+      [hasUpstream, '导入并应用 WireGuard 上游', upstreamDraft ? '上游配置已导入。应用后等待接口显示「运行中」。'
+        : '选择目标地区的 WireGuard .conf 文件，预览并确认导入。',
+        upstreamDraft ? 'applyUpstream' : 'upstream', upstreamDraft ? '应用上游接口' : '导入上游配置'],
+      [setup.nodes.size > 0, '登记出口并探测', '选择已应用的 WireGuard 上游及其地区。登记后点「探测」，等待已验证的 IPv4 出口。',
+        hasRegisteredExit ? (exits.wireguard_routing ? 'runProbe' : 'probe') : 'egress',
+        hasRegisteredExit ? (exits.wireguard_routing ? '探测出口' : '查看出口节点') : '登记出口'],
       [setup.pools.length > 0, '创建出口 IP 池', '选已验证节点所在地区并勾选该节点。首次验证可使用「阻断」。', 'egressPool', '创建出口池'],
       [handshakes.length > 0, '配对设备并确认握手', '在网络身份监控生成配对码，再到支持 Router 配对和 Peer 注册的客户端领取 IPv4、注册 WireGuard 并连接。回到这里刷新进度。', 'pairing', '打开设备配对'],
       [Boolean(published), '发布虚拟 IP 节点', '选择已接入设备的虚拟 IP、地区和出口池，公网 IP 类型先选「不限」，再点「确认发布」。', 'publish', '发布节点'],
@@ -298,6 +312,19 @@
     const doneCount = steps.filter(([done]) => done).length;
     guide.append(element('summary', `从零到连通 · ${doneCount}/${steps.length} 项配置就绪`));
     guide.append(element('p', '让一台设备经 Router 的 WireGuard 网关使用指定地区的出口。按顺序操作后，到设备上验证公网 IPv4。', 'v1-net-note'));
+    if (firstPending !== -1) {
+      const [, title, instruction, key, action] = steps[firstPending];
+      const step = element('div', null, 'v1-net-settings-content');
+      const next = guideAction(key, action, page);
+      step.append(element('p', `第 ${firstPending + 1} 步 · ${title}`), element('p', instruction), next);
+      const actions = element('div', null, 'v1-panel-head');
+      guide.append(actions);
+      const prompt = netSettingsDialog(guide, doneCount ? 'continue-guide' : 'start-guide',
+        doneCount ? '继续引导' : '开始引导', step);
+      next.addEventListener('click', () => {
+        if (prompt.open) prompt.close();
+      }, {capture: true});
+    }
     const list = element('ol', null, 'v1-net-guide-steps');
     steps.forEach(([done, title, instruction, key, action], index) => {
       const item = element('li');
@@ -321,7 +348,7 @@
     verify.append(element('strong', '从设备验证连通'), element('p', published
       ? `在设备上刷新 WireGuard 配置并重连，再用设备查询公网 IPv4。结果应与${expectedIp || '出口节点的「实测出口 IP」'}一致。`
       : '发布成功后，刷新设备的 WireGuard 配置并重连，最后比对公网 IPv4。'));
-    if (published) verify.append(guideAction('egress', '查看实测出口 IP', page));
+    if (published) verify.append(guideAction('probe', '查看实测出口 IP', page));
     list.append(verify);
     const refresh = element('button', '刷新引导进度', 'secondary');
     refresh.id = `v1-guide-refresh-${page}`;
@@ -409,7 +436,7 @@
     if (data.conflict_check !== 'complete') form.append(risk);
     form.append(actions, status);
     const poolCard = card('地址池', '从私有网段给设备分配虚拟 IP。');
-    const poolDialog = ipSettingsDialog(poolCard, 'pool', '创建地址池', form);
+    const poolDialog = netSettingsDialog(poolCard, 'pool', '创建地址池', form);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (submit.disabled) return;
@@ -440,7 +467,7 @@
           accept_unverified_conflict: box.checked,
         });
         poolDialog.close();
-        await refreshIp('pool');
+        await refreshSettings('net-ip', 'pool');
       } catch (error) {
         showError(status, error.code === 'IP_CONFLICT'
           ? new Error('这个网段与已有地址池或服务器网络重叠，请换一个私有网段。') : error);
@@ -460,7 +487,7 @@
         if (!await confirmDanger('释放租约', `确认释放 ${lease.address}。静态地址也要等隔离期结束后才能再次分配。`)) return;
         try { await netCall(`/api/v1/net/admin/leases/${lease.id}/release`, {confirm: true}); }
         catch (error) { showError(leaseFeedback, error); return; }
-        await refreshIp('bind');
+        await refreshSettings('net-ip', 'bind');
       });
       return [lease.address, deviceName(lease.device_id), label(lease.state), lease.is_static ? '是' : '否', '配置', lease.expires_at, button];
     }));
@@ -470,7 +497,7 @@
     if (!eligible.length) {
       const prompt = element('p', '绑定静态地址前，请先配对支持三层隧道的设备。 ', 'v1-net-settings-content');
       prompt.append(ipSetupLink('前往设备配对', 'net-identity'));
-      ipSettingsDialog(leaseCard, 'bind', '绑定静态地址', prompt);
+      netSettingsDialog(leaseCard, 'bind', '绑定静态地址', prompt);
     } else {
       const staticForm = element('form', null, 'v1-net-form');
       staticForm.append(namedSelect('设备', 'device_id', eligible, ''), field('静态地址', 'address', ''));
@@ -482,7 +509,7 @@
       staticStatus.setAttribute('role', 'status');
       staticActions.append(bind);
       staticForm.append(staticActions, staticStatus);
-      const staticDialog = ipSettingsDialog(leaseCard, 'bind', '绑定静态地址', staticForm);
+      const staticDialog = netSettingsDialog(leaseCard, 'bind', '绑定静态地址', staticForm);
       staticForm.addEventListener('submit', async event => {
         event.preventDefault();
         if (bind.disabled) return;
@@ -493,7 +520,7 @@
         try {
           await netCall('/api/v1/net/admin/static-leases', {device_id: input.device_id, address: input.address.trim()});
           staticDialog.close();
-          await refreshIp('bind');
+          await refreshSettings('net-ip', 'bind');
         } catch (error) {
           showError(staticStatus, error);
           bind.disabled = false;
@@ -531,7 +558,7 @@
     if (ready.some(([available]) => !available)) {
       const guide = element('div', null, 'v1-net-settings-content');
       guide.append(element('p', '完成以下配置后，即可在这里选择虚拟 IP 和地区。'), prerequisites.cloneNode(true));
-      ipSettingsDialog(section, 'publish', '发布节点', guide);
+      netSettingsDialog(section, 'publish', '发布节点', guide);
       return section;
     }
 
@@ -605,7 +632,7 @@
         publish.disabled = pool.disabled;
       }
     });
-    ipSettingsDialog(section, 'publish', '发布节点', form);
+    netSettingsDialog(section, 'publish', '发布节点', form);
     return section;
   }
 
@@ -620,6 +647,8 @@
     const status = statusLine();
     status.setAttribute('role', 'status');
     const nodeForm = element('form', null, 'v1-net-form');
+    const nodeStatus = statusLine();
+    nodeStatus.setAttribute('role', 'status');
     const upstream = element('select');
     upstream.name = 'upstream_ref';
     const direct = element('option', '不关联上游（本地直连出口）');
@@ -661,10 +690,14 @@
     create.type = 'submit';
     const nodeActions = element('div', null, 'v1-actions v1-net-wide');
     nodeActions.append(create);
-    nodeForm.append(nodeActions, status);
+    nodeForm.append(nodeActions, nodeStatus);
     nodeForm.addEventListener('submit', async event => {
       event.preventDefault();
+      if (create.disabled) return;
       const input = Object.fromEntries(new FormData(nodeForm));
+      create.disabled = true;
+      nodeStatus.classList.remove('is-error');
+      nodeStatus.textContent = '正在登记出口…';
       try {
         await netCall('/api/v1/net/admin/egress-nodes', {
           kind: input.upstream_ref ? upstream.selectedOptions[0].dataset.kind : 'local_direct',
@@ -673,8 +706,10 @@
           upstream_ref: input.upstream_ref,
           capabilities: {tcp: false, udp: false, ipv4: false, ipv6: false},
         });
-        window.hopworldNet.show('net-egress');
-      } catch (error) { showError(status, error); }
+        nodeDialog.close();
+        await refreshSettings('net-egress', 'egress');
+      } catch (error) { showError(nodeStatus, error); }
+      finally { create.disabled = false; }
     });
     const protocolOf = node => {
       if (node.kind === 'wireguard_peer') return 'WireGuard';
@@ -686,6 +721,8 @@
       entries.map(node => {
         const probe = element('button', '探测', 'secondary');
         probe.type = 'button';
+        if (node.kind === 'wireguard_peer' && !(node.status === 'verified' &&
+          node.measured?.ip_family === 'ipv4' && node.measured.tcp_ok)) probe.dataset.guideProbe = '';
         probe.disabled = node.kind === 'wireguard_peer' && !data.wireguard_routing;
         probe.addEventListener('click', async () => {
           probe.disabled = true;
@@ -789,7 +826,8 @@
           node_ids: selected,
           confirm: input.failure_mode === 'allow_other_region',
         });
-        window.hopworldNet.show('net-egress');
+        poolDialog.close();
+        await refreshSettings('net-egress', 'egress-pool');
       } catch (error) { showError(poolStatus, error); }
       finally {
         saving = false;
@@ -799,11 +837,11 @@
     const nodeCard = card('出口节点', '城市是配置标签，不是实测位置。TCP 成功不会被当成 UDP 可用。');
     nodeCard.id = 'v1-guide-egress';
     nodeCard.tabIndex = -1;
-    nodeCard.append(nodeForm, nodes);
+    const nodeDialog = netSettingsDialog(nodeCard, 'egress', '登记出口', nodeForm);
+    nodeCard.append(status, nodes);
     const poolCard = card('出口池');
-    poolCard.id = 'v1-guide-egress-pool';
-    poolCard.tabIndex = -1;
-    poolCard.append(poolForm, table(
+    const poolDialog = netSettingsDialog(poolCard, 'egress-pool', '创建出口池', poolForm);
+    poolCard.append(table(
       ['名称', '国家', '失败模式', '节点数'],
       (data.pools || []).map(pool => [pool.name, pool.country_code, label(pool.failure_mode), (pool.node_ids || []).length]),
     ));
@@ -1420,22 +1458,28 @@
     status.setAttribute('role', 'status');
     status.tabIndex = -1;
     const notify = error => { showError(status, error); status.focus(); };
+    const userspace = caps.backends.wireguard_go;
+    const missing = [];
+    if (userspace.executable === false) missing.push('未安装 wireguard-go');
+    if (userspace.tun === false) missing.push('/dev/net/tun 不可读写');
+    if (!caps.isolated_namespace) missing.push('K7 隔离运行环境未就绪');
+    else if (!['wg', 'ip', 'nft'].every(tool => caps.tools?.[tool])) missing.push('缺少 wg、ip 或 nft');
     info.append(compactTable(['后端', '主机检查'], [
       [backends.kernel_wireguard, caps.backends.kernel_wireguard.eligible ? '启动时核验' : '缺少运行条件'],
-      [backends.wireguard_go, caps.backends.wireguard_go.eligible ? '可尝试启动' : '缺少运行条件'],
+      [backends.wireguard_go, userspace.eligible ? '可尝试启动' : missing.join('；') || '请检查 K7 后台服务'],
     ]), element('p', '管理接入隧道、上游和设备绑定。出口验证在「出口 IP 池」中执行。', 'v1-net-note'), status);
-    info.append(ipSetupLink('返回连通引导', 'net-ip'));
-    if (caps.management_only && caps.platform === 'Linux') {
-      info.append(element('p', '系统服务安装版可在服务器上启用 K7，然后刷新本页。', 'v1-net-note'),
+    info.append(ipSetupLink('继续连通引导', 'net-ip'));
+    if (caps.platform === 'Linux' && (caps.management_only || (caps.published_udp_port && !userspace.eligible))) {
+      info.append(element('p', '系统服务安装版可在服务器运行以下命令安装或补齐 K7 依赖。命令会重启 Router，完成后刷新本页。', 'v1-net-note'),
         element('code', 'sudo /var/lib/hopworld-router-runtime/current/deploy/hopworld-install-k7.sh'));
     }
-    const button = (label, action, disabled = false) => {
+    const button = (label, action, disabled = false, reportError = notify) => {
       const node = element('button', label);
       node.type = 'button';
       node.disabled = disabled;
       node.addEventListener('click', async () => {
         node.disabled = true;
-        try { await action(); } catch (error) { notify(error); }
+        try { await action(); } catch (error) { reportError(error); }
         finally { node.disabled = disabled; }
       });
       return node;
@@ -1446,11 +1490,13 @@
       const controls = element('div', null, 'v1-component-actions');
       const uri = admin + '/interfaces/' + encodeURIComponent(item.id);
       const stopped = item.actual_state === 'disabled' || item.actual_state === 'stopped';
-      controls.append(button('应用', async () => {
+      const apply = button('应用', async () => {
         if (!await confirmDanger('应用 WireGuard 接口', '应用可能中断这个接口的会话。')) return;
         await netCall(uri + '/apply', {confirm: true});
         await reload();
-      }, caps.management_only));
+      }, caps.management_only);
+      if (item.actual_state !== 'running') apply.dataset.guideApply = item.role;
+      controls.append(apply);
       controls.append(button('重启', async () => {
         if (!await confirmDanger('重启 WireGuard 接口', '当前接口的会话将重新握手。')) return;
         await netCall(uri + '/restart', {confirm: true});
@@ -1497,16 +1543,18 @@
         backends[item.runtime.backend || item.backend], item.runtime.port || item.listen_port || '自动',
         stateLabels[item.actual_state] || item.actual_state, controls];
     })));
-    const inbound = card('新建接入网关', '选择虚拟 IP 管理中已有的地址池。设备使用分配给自己的租约注册 Peer。');
-    inbound.id = 'v1-guide-gateway';
-    inbound.tabIndex = -1;
     const form = element('form', null, 'v1-net-form');
+    const gatewayStatus = statusLine();
+    gatewayStatus.setAttribute('role', 'status');
     const ipNetworks = Object.fromEntries((ipam.networks || []).map(item => [item.id, item.name]));
     form.append(qualitySelect('虚拟网络', 'network_id', {'': '请选择虚拟网络', ...ipNetworks}),
       qualitySelect('后端', 'backend', backends), field('UDP 监听端口', 'listen_port', 51820, 'number'),
       field('公布入口（域名或 IP，含端口）', 'endpoint'));
     const create = element('button', '保存网关草稿');
-    form.append(create);
+    const gatewayActions = element('div', null, 'v1-actions v1-net-wide');
+    gatewayActions.append(create);
+    form.append(element('p', '选择虚拟 IP 管理中已有的虚拟网络。保存草稿后，在接口列表点「应用」。', 'v1-net-note v1-net-wide'),
+      gatewayActions, gatewayStatus);
     form.querySelectorAll('input, select').forEach(input => { input.required = true; });
     form.querySelector('[name="listen_port"]').min = '1';
     form.querySelector('[name="listen_port"]').max = '65535';
@@ -1516,18 +1564,21 @@
     }
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (create.disabled) return;
       create.disabled = true;
       try {
         const data = Object.fromEntries(new FormData(form));
         await netCall(admin + '/interfaces', {...data, listen_port: Number(data.listen_port)});
-        await reload();
-      } catch (error) { notify(error); }
+        gatewayDialog.close();
+        await refreshSettings('net-wireguard', 'gateway');
+      } catch (error) { showError(gatewayStatus, error); }
       finally { create.disabled = false; }
     });
-    inbound.append(form);
-    const upstream = card('导入上游配置', '选择本地 WireGuard .conf 文件。预览只展示地址、端点和路由范围。');
-    upstream.id = 'v1-guide-upstream';
-    upstream.tabIndex = -1;
+    const gatewayDialog = netSettingsDialog(list, 'gateway', '新建接入网关', form);
+    const upstreamContent = element('div', null, 'v1-net-settings-content');
+    const importStatus = statusLine();
+    importStatus.setAttribute('role', 'status');
+    const importError = error => showError(importStatus, error);
     const file = field('WireGuard 配置文件', 'config', null, 'file');
     const input = file.querySelector('input');
     input.accept = '.conf';
@@ -1535,22 +1586,36 @@
     const preview = element('div');
     const selection = element('div', null, 'v1-net-form');
     selection.append(file, backend, button('预览配置', async () => {
+      importStatus.textContent = '';
+      preview.replaceChildren();
       const source = input.files[0];
       if (!source || source.size > 15000) throw new Error('请选择不超过 15 KB 的 .conf 文件');
       const data = {config: await source.text(), backend: backend.querySelector('select').value};
       const result = await netCall(admin + '/upstreams/import', data);
+      if (!upstreamDialog.open || input.files[0] !== source || backend.querySelector('select').value !== data.backend) return;
       const spec = result.preview;
       preview.replaceChildren(compactTable(['隧道地址', 'DNS', '上游端点', 'AllowedIPs'], spec.peers.map(peer =>
         [spec.addresses.join(', '), spec.dns.join(', '), peer.endpoint, peer.allowed_ips.join(', ')])));
       if (caps.secrets_ready) preview.append(button('确认导入', async () => {
         if (!await confirmDanger('导入 WireGuard 上游', '密钥将被加密保存，接口保持停用。')) return;
         await netCall(admin + '/upstreams/import', {...data, confirm: true, fingerprint: result.fingerprint});
-        await reload();
-      }));
+        upstreamDialog.close();
+        await refreshSettings('net-wireguard', 'upstream');
+      }, false, importError));
       else preview.append(element('p', '配置 age 密钥后可保存此上游。', 'v1-net-note'));
-    }));
-    selection.addEventListener('change', () => preview.replaceChildren());
-    upstream.append(selection, preview);
+    }, false, importError));
+    selection.addEventListener('change', () => {
+      preview.replaceChildren();
+      importStatus.textContent = '';
+    });
+    upstreamContent.append(element('p', '选择本地 WireGuard .conf 文件。预览只展示地址、端点和路由范围。', 'v1-net-note'),
+      selection, importStatus, preview);
+    const upstreamDialog = netSettingsDialog(list, 'upstream', '导入上游配置', upstreamContent);
+    upstreamDialog.addEventListener('close', () => {
+      input.value = '';
+      preview.replaceChildren();
+      importStatus.textContent = '';
+    });
     const telemetry = card('Peer 握手与流量', '握手时间和接口累计字节来自 wg show。');
     telemetry.append(compactTable(['Peer 公钥', '设备', '租约地址', '最后握手', '接收 B', '发送 B', '操作'], peers.map(peer =>
       [peer.public_key, peer.device_id, peer.allowed_ips.join(', '), peer.observed?.last_handshake_at,
@@ -1559,7 +1624,7 @@
           await netCall(admin + '/peers/' + encodeURIComponent(peer.lease_id), {confirm: true});
           await reload();
         }) : null])));
-    root.replaceChildren(info, list, inbound, upstream, telemetry);
+    root.replaceChildren(info, list, telemetry);
   }
 
   const renderers = {'net-ip': renderIp, 'net-egress': renderEgress, 'net-policy': renderPolicy, 'net-identity': renderIdentity,
