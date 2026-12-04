@@ -1,4 +1,6 @@
+import ipaddress
 import unittest
+from unittest.mock import patch
 
 from tests.net_support import Api, pool
 
@@ -15,6 +17,23 @@ class ContractTests(unittest.TestCase):
 
     def tearDown(self):
         self.api.close()
+
+    def test_pool_suggestions_avoid_overlaps_and_use_the_default_gateway(self):
+        path = '/api/v1/net/admin/ip-pools'
+        occupied = [ipaddress.ip_network('10.253.0.0/23'), ipaddress.ip_network('fd01::/64')]
+        with patch('router.network.ipam.local_networks', return_value=(occupied, False)):
+            pool(self.api.store, '10.253.2.128/25', name='existing')
+            status, _, view = self.api.request(path)
+            self.assertEqual(status, 200, view)
+            self.assertEqual(view['conflict_check'], 'complete')
+            first = view['suggested_ipv4_pools'][0]
+            self.assertEqual(first, {'cidr': '10.253.3.0/24', 'gateway': '10.253.3.1'})
+            status, _, result = self.api.request(path, {'name': 'recommended', 'cidr': first['cidr']})
+            self.assertEqual(status, 200, result)
+            updated = self.api.request(path)[2]
+            self.assertNotIn(first, updated['suggested_ipv4_pools'])
+            network = next(item for item in updated['networks'] if item['name'] == 'recommended')
+            self.assertEqual(network['gateway4'], first['gateway'])
 
     def enroll(self, features):
         _status, _headers, pairing = self.api.request('/api/v1/net/pairings', {})

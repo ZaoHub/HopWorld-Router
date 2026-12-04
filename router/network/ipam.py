@@ -82,13 +82,29 @@ def list_admin(network):
             pools.append(item)
         leases = [dict(row) for row in db.execute('SELECT * FROM net_ip_leases ORDER BY created_at')]
     detected, unverified = local_networks()
+    occupied = [*detected, *(ipaddress.ip_network(pool['cidr']) for pool in pools)]
     return {
         'conflict_check': 'unverified' if unverified else 'complete',
         'detected_networks': [str(item) for item in detected],
+        'suggested_ipv4_pools': _suggest_ipv4_pools(occupied),
         'networks': networks,
         'pools': pools,
         'leases': leases,
     }
+
+
+def _suggest_ipv4_pools(occupied):
+    occupied = [network for network in occupied if network.version == 4]
+    suggestions = []
+    for prefix in ('10.253', '172.30', '192.168'):
+        for octet in (*range(1, 256), 0):
+            subnet = ipaddress.IPv4Network(f'{prefix}.{octet}.0/24')
+            if any(subnet.overlaps(other) for other in occupied):
+                continue
+            suggestions.append({'cidr': str(subnet), 'gateway': _gateway('ipv4', None, subnet, {})})
+            if len(suggestions) == 4:
+                return suggestions
+    return suggestions
 
 
 def allocate(network, device, family='ipv4', network_id=None, idempotency_key=None):

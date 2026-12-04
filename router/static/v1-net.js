@@ -157,6 +157,7 @@
   function namedSelect(title, name, choices, emptyText) {
     const select = element('select');
     select.name = name;
+    select.setAttribute('aria-label', title);
     choices.forEach(([value, text]) => {
       const option = element('option', text);
       option.value = value;
@@ -166,6 +167,24 @@
     const wrap = element('label', title);
     wrap.append(select);
     return wrap;
+  }
+
+  const countryCodes = `AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL
+    BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV
+    CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD
+    GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM
+    IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK
+    LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW
+    MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR
+    PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS
+    ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY
+    UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW`.split(/\s+/);
+  const countryNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['zh-CN'], {type: 'region'}) : null;
+  function countryChoices(codes) {
+    return codes.map(code => {
+      const name = countryNames?.of(code) || code;
+      return [code, name === code ? code : `${name} · ${code}`];
+    }).sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'));
   }
 
   function ipSettingsDialog(section, key, title, body) {
@@ -214,19 +233,54 @@
     const deviceName = id => ((devices.devices || []).find(item => item.id === id) || {}).name;
     const form = element('form', null, 'v1-net-form');
     const usedPools = (data.pools || []).filter(pool => pool.family === 'ipv4' || !pool.cidr.includes(':'));
-    const firstPool = !usedPools.length;
+    const suggestions = new Map((data.suggested_ipv4_pools || []).map(pool => [pool.cidr, pool.gateway]));
+    const customCidr = field('自定义网段', 'cidr');
+    const gatewayField = field('自定义网关', 'gateway');
+    const customTtl = field('自定义租期（秒）', 'lease_ttl_seconds', '86400', 'number');
+    const advanced = element('details', null, 'v1-net-wide v1-net-pool-advanced');
+    const advancedFields = element('div', null, 'v1-net-form');
+    advancedFields.append(customCidr, gatewayField, customTtl);
+    advanced.append(element('summary', '高级设置'), advancedFields);
+    const defaultGateway = element('p', '', 'v1-net-note v1-net-wide');
+    defaultGateway.setAttribute('role', 'status');
     form.append(
-      field('名称', 'name', firstPool ? 'home' : ''),
-      field('网段', 'cidr', firstPool ? '10.253.1.0/24' : ''),
-      field('网关', 'gateway', firstPool ? '10.253.1.1' : ''),
-      field('租期秒数', 'lease_ttl_seconds', '86400', 'number'),
+      field('名称', 'name', usedPools.length ? '' : 'home'),
+      namedSelect('网段', 'cidr_choice', [
+        ...Array.from(suggestions.keys(), cidr => [cidr, cidr]),
+        ['custom', '自定义网段'],
+      ], ''),
+      namedSelect('租期', 'ttl_choice', [
+        ['86400', '1 天'], ['3600', '1 小时'], ['43200', '12 小时'],
+        ['604800', '7 天'], ['2592000', '30 天'], ['custom', '自定义租期'],
+      ], ''),
+      defaultGateway, advanced,
     );
     form.elements.name.required = true;
-    form.elements.cidr.required = true;
     form.elements.cidr.placeholder = '例如 10.253.2.0/24';
-    form.elements.gateway.placeholder = '可留空，使用网段的默认网关';
-    form.elements.lease_ttl_seconds.required = true;
+    form.elements.gateway.placeholder = '留空自动分配';
     form.elements.lease_ttl_seconds.min = '60';
+    form.elements.lease_ttl_seconds.max = '2592000';
+
+    function updatePoolOptions(openAdvanced = false) {
+      const cidr = form.elements.cidr_choice.value;
+      const manualCidr = cidr === 'custom';
+      const manualTtl = form.elements.ttl_choice.value === 'custom';
+      customCidr.hidden = form.elements.cidr.disabled = !manualCidr;
+      customTtl.hidden = form.elements.lease_ttl_seconds.disabled = !manualTtl;
+      form.elements.cidr.required = manualCidr;
+      form.elements.lease_ttl_seconds.required = manualTtl;
+      const gateway = form.elements.gateway.value.trim() || suggestions.get(cidr);
+      defaultGateway.textContent = gateway ? `网关 ${gateway}` : '网关将按所填网段自动分配';
+      if (openAdvanced && (manualCidr || manualTtl)) advanced.open = true;
+    }
+    form.elements.cidr_choice.addEventListener('change', () => {
+      form.elements.gateway.value = '';
+      updatePoolOptions(true);
+    });
+    form.elements.ttl_choice.addEventListener('change', () => updatePoolOptions(true));
+    form.elements.gateway.addEventListener('input', () => updatePoolOptions());
+    advanced.addEventListener('invalid', () => { advanced.open = true; }, true);
+    updatePoolOptions(true);
     const risk = element('label', null, 'v1-checkbox v1-net-check v1-net-wide');
     const box = element('input');
     box.type = 'checkbox';
@@ -246,11 +300,12 @@
       event.preventDefault();
       if (submit.disabled) return;
       const input = Object.fromEntries(new FormData(form));
-      const cidr = input.cidr.trim();
+      const cidr = input.cidr_choice === 'custom' ? input.cidr.trim() : input.cidr_choice;
       const duplicate = usedPools.find(pool => pool.cidr === cidr);
       if (duplicate) {
         showError(status, new Error(`网段 ${cidr} 已在「${networkName(duplicate.network_id) || '地址池'}」中，可直接使用。`));
-        form.elements.cidr.focus();
+        if (input.cidr_choice === 'custom') advanced.open = true;
+        (input.cidr_choice === 'custom' ? form.elements.cidr : form.elements.cidr_choice).focus();
         return;
       }
       if (data.conflict_check !== 'complete' && !box.checked) {
@@ -267,7 +322,7 @@
           cidr,
           gateway: input.gateway.trim() || undefined,
           family: 'ipv4',
-          lease_ttl_seconds: Number(input.lease_ttl_seconds),
+          lease_ttl_seconds: Number(input.ttl_choice === 'custom' ? input.lease_ttl_seconds : input.ttl_choice),
           accept_unverified_conflict: box.checked,
         });
         poolDialog.close();
@@ -365,14 +420,13 @@
       return section;
     }
 
-    const countryNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['zh-CN'], {type: 'region'}) : null;
-    const regions = [...new Set(usablePools.map(pool => pool.country_code))].sort();
+    const regions = [...new Set(usablePools.map(pool => pool.country_code))];
     const ipTypes = {'': '不限', residential: label('residential'), hosting: label('hosting')};
 
     form.append(
       namedSelect('虚拟 IP', 'lease_id', [...leases.values()].map(lease =>
         [lease.id, `${lease.address} · ${knownDevices.get(lease.device_id).name}`]), '还没有已注册 WireGuard 的 IPv4 租约'),
-      namedSelect('国家或地区', 'country_code', regions.map(code => [code, `${countryNames?.of(code) || code} · ${code}`]), '还没有地区出口池'),
+      namedSelect('国家或地区', 'country_code', countryChoices(regions), '还没有地区出口池'),
       namedSelect('公网 IP 类型', 'ip_type', Object.entries(ipTypes), ''),
       namedSelect('出口池', 'egress_pool_id', [], '所选地区暂无匹配出口'),
     );
@@ -440,14 +494,17 @@
 
   async function renderEgress(root) {
     const data = await netCall('/api/v1/net/admin/egress-nodes');
+    const entries = data.nodes || [];
+    const upstreams = new Map((data.upstreams || []).map(item => [item.id, item]));
     const status = statusLine();
+    status.setAttribute('role', 'status');
     const nodeForm = element('form', null, 'v1-net-form');
     const upstream = element('select');
     upstream.name = 'upstream_ref';
     const direct = element('option', '不关联上游（本地直连出口）');
     direct.value = '';
     upstream.append(direct);
-    (data.upstreams || []).forEach(item => {
+    upstreams.forEach(item => {
       const option = element('option', `${item.title} · ${item.protocol}`);
       option.value = item.id;
       option.dataset.kind = item.kind || 'remote_proxy';
@@ -455,7 +512,30 @@
     });
     const upstreamLabel = element('label', '上游引用');
     upstreamLabel.append(upstream);
-    nodeForm.append(field('国家码', 'country_code', 'JP'), upstreamLabel, field('城市（仅配置）', 'city', ''));
+    const allCountries = countryChoices(countryCodes);
+    const regionSearch = field('搜索国家或地区', 'country_search', '', 'search');
+    const registerCountry = namedSelect('国家或地区', 'country_code', [
+      ['', '请选择国家或地区'], ...allCountries,
+    ], '');
+    nodeForm.append(upstreamLabel, regionSearch, registerCountry, field('城市（仅配置）', 'city', ''));
+    const search = nodeForm.elements.country_search;
+    const countrySelect = nodeForm.elements.country_code;
+    countrySelect.required = true;
+    search.placeholder = '搜索名称或国家码';
+    search.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        countrySelect.focus();
+      }
+    });
+    search.addEventListener('input', () => {
+      const selected = countrySelect.value;
+      const query = search.value.trim().toLowerCase();
+      const matches = allCountries.filter(([, text]) => text.toLowerCase().includes(query));
+      countrySelect.replaceChildren(new Option(matches.length ? '请选择国家或地区' : '没有匹配的国家或地区', ''),
+        ...matches.map(([code, text]) => new Option(text, code)));
+      countrySelect.value = matches.some(([code]) => code === selected) ? selected : '';
+    });
     const create = element('button', '登记出口', 'primary');
     create.type = 'submit';
     const nodeActions = element('div', null, 'v1-actions v1-net-wide');
@@ -478,12 +558,11 @@
     const protocolOf = node => {
       if (node.kind === 'wireguard_peer') return 'WireGuard';
       if (!node.upstream_ref) return '本地直连';
-      const upstream = (data.upstreams || []).find(item => item.id === node.upstream_ref);
-      return upstream && upstream.protocol ? upstream.protocol : '—';
+      return upstreams.get(node.upstream_ref)?.protocol || '—';
     };
     const nodes = table(
       ['国家', '协议', '类型', '状态', '实测出口 IP', '公网 IP 类型', 'TCP', 'UDP', '最后检测', '证据', '原因', ''],
-      (data.nodes || []).map(node => {
+      entries.map(node => {
         const probe = element('button', '探测', 'secondary');
         probe.type = 'button';
         probe.disabled = node.kind === 'wireguard_peer' && !data.wireguard_routing;
@@ -506,7 +585,12 @@
       }),
     );
     const poolForm = element('form', null, 'v1-net-form');
-    poolForm.append(field('池名称', 'name', 'JP'), field('国家码', 'country_code', 'JP'));
+    const poolCountries = countryChoices([...new Set(entries.map(node => node.country_code))]);
+    if (poolCountries.length > 1) poolCountries.unshift(['', '请选择国家或地区']);
+    poolForm.append(field('池名称', 'name', ''), namedSelect('国家或地区', 'country_code', poolCountries, '请先登记出口节点'));
+    const poolCountry = poolForm.elements.country_code;
+    poolForm.elements.name.required = true;
+    poolCountry.required = true;
     const mode = element('select');
     mode.name = 'failure_mode';
     [['block', '阻断'], ['same_region', '同地区'], ['allow_other_region', '允许跨地区']].forEach(([value, label]) => {
@@ -516,36 +600,67 @@
     });
     const modeLabel = element('label', '失败模式');
     modeLabel.append(mode);
-    const members = element('div', null, 'v1-net-members v1-net-wide');
-    (data.nodes || []).forEach(node => {
-      const row = element('label', null, 'v1-checkbox');
+    const members = element('fieldset', null, 'v1-net-members v1-net-wide');
+    members.append(element('legend', '出口成员'));
+    const memberNote = element('p', '', 'v1-net-note');
+    memberNote.setAttribute('role', 'status');
+    members.append(memberNote);
+    const memberRows = entries.map(node => {
+      const row = element('label', null, 'v1-checkbox v1-net-check');
       const box = element('input');
       box.type = 'checkbox';
       box.name = 'node_id';
       box.value = node.id;
-      box.checked = node.country_code === 'JP';
-      box.dataset.country = node.country_code;
-      row.append(box, document.createTextNode(` ${node.country_code} · ${label(node.kind)}`));
+      const title = node.title || upstreams.get(node.upstream_ref)?.title || label(node.kind);
+      const protocol = protocolOf(node);
+      const measured = node.measured || {};
+      const ip = measured.evidence === '实测' && measured.observed_ip ? measured.observed_ip : '暂无实测 IP';
+      const description = title === protocol ? title : `${title} · ${protocol}`;
+      row.append(box, element('span', `${description} · ${node.country_code} · ${ip} · ${label(node.status)}`));
       members.append(row);
+      return {row, box, country: node.country_code};
     });
-    if (!(data.nodes || []).length) members.append(element('p', '还没有出口节点，创建后的池里不会有成员。', 'v1-net-note'));
     const save = element('button', '创建出口池', 'primary');
     save.type = 'submit';
+    let saving = false;
+    const poolStatus = statusLine();
+    poolStatus.setAttribute('role', 'status');
     const poolActions = element('div', null, 'v1-actions v1-net-wide');
     poolActions.append(save);
-    poolForm.append(modeLabel, members, poolActions);
-    poolForm.country_code.addEventListener('input', () => {
-      const country = poolForm.country_code.value.trim().toUpperCase();
-      members.querySelectorAll('input').forEach(box => { box.checked = box.dataset.country === country; });
-    });
+    poolForm.append(modeLabel, members, poolActions, poolStatus);
+    function updateMembers(reset) {
+      const country = poolCountry.value;
+      memberNote.textContent = !entries.length ? '登记出口节点后即可创建出口池。' : !country ? '选择国家或地区后即可勾选成员。' : '';
+      memberNote.hidden = !memberNote.textContent;
+      save.disabled = saving || !country;
+      memberRows.forEach(({row, box, country: memberCountry}) => {
+        const sameCountry = memberCountry === country;
+        row.hidden = box.disabled = !country || (!sameCountry && mode.value !== 'allow_other_region');
+        if (reset) box.checked = sameCountry;
+      });
+    }
+    poolCountry.addEventListener('change', () => updateMembers(true));
+    mode.addEventListener('change', () => updateMembers(false));
+    updateMembers(true);
     poolForm.addEventListener('submit', async event => {
       event.preventDefault();
-      const input = Object.fromEntries(new FormData(poolForm));
-      if (input.failure_mode === 'allow_other_region' && !await confirmDanger(
-        '允许跨地区容灾', '只有管理员和客户端都明确授权时，故障才可以离开原国家。默认不会跨国家，也不会改走直连。',
-      )) return;
-      const selected = new FormData(poolForm).getAll('node_id');
+      if (saving) return;
+      const formData = new FormData(poolForm);
+      const selected = formData.getAll('node_id');
+      if (!selected.length) {
+        showError(poolStatus, new Error('请至少勾选一个出口成员。'));
+        memberRows.find(({box}) => !box.disabled)?.box.focus();
+        return;
+      }
+      const input = Object.fromEntries(formData);
+      saving = true;
+      save.disabled = true;
       try {
+        if (input.failure_mode === 'allow_other_region' && !await confirmDanger(
+          '允许跨地区容灾', '只有管理员和客户端都明确授权时，故障才可以离开原国家。默认不会跨国家，也不会改走直连。',
+        )) return;
+        poolStatus.classList.remove('is-error');
+        poolStatus.textContent = '正在创建出口池…';
         await netCall('/api/v1/net/admin/egress-pools', {
           name: input.name,
           country_code: input.country_code,
@@ -554,7 +669,11 @@
           confirm: input.failure_mode === 'allow_other_region',
         });
         window.hopworldNet.show('net-egress');
-      } catch (error) { showError(status, error); }
+      } catch (error) { showError(poolStatus, error); }
+      finally {
+        saving = false;
+        save.disabled = !poolCountry.value;
+      }
     });
     const nodeCard = card('出口节点', '城市是配置标签，不是实测位置。TCP 成功不会被当成 UDP 可用。');
     nodeCard.append(nodeForm, nodes);

@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from net_support import Api, pool
 from router.egress_guard import wireguard_rules
@@ -171,3 +172,20 @@ class WireGuardContractTests(unittest.TestCase):
             'config': sample(), 'backend': 'wireguard_go', 'confirm': True, 'fingerprint': preview['fingerprint'],
         })
         self.assertEqual(self.get(ADMIN + '/interfaces')['interfaces'], [])
+
+    def test_registered_wireguard_exit_keeps_its_display_name(self):
+        runtime = self.api.store.network.wireguard.runtime
+        import_path = ADMIN + '/upstreams/import'
+        payload = {'config': sample()}
+        preview = self.get(import_path, data=payload)
+        with patch.object(runtime, 'public_key', return_value=key(4)), \
+                patch.object(runtime, 'encrypt', return_value='encrypted'):
+            interface = self.get(import_path, data={
+                **payload, 'confirm': True, 'fingerprint': preview['fingerprint'],
+            })['interface']
+        path = NET + '/admin/egress-nodes'
+        self.assertIn(interface['id'], [item['id'] for item in self.get(path)['upstreams']])
+        self.get(path, data={'kind': 'wireguard_peer', 'upstream_ref': interface['id'], 'country_code': 'JP'})
+        view = self.get(path)
+        self.assertNotIn(interface['id'], [item['id'] for item in view['upstreams']])
+        self.assertEqual(view['nodes'][0]['title'], interface['name'])

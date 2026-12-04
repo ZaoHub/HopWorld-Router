@@ -228,10 +228,14 @@ def admin_view(network):
     view['upstreams'] = _upstreams(network.store)
     view['wireguard_routing'] = network.wireguard.runtime.capabilities()['egress_routing']
     with network.store.connect() as db:
-        candidates = db.execute('''SELECT id,name FROM wg_interfaces WHERE role='outbound_peer'
-            AND id NOT IN (SELECT upstream_ref FROM net_egress_nodes WHERE kind='wireguard_peer') ORDER BY name''')
-        view['upstreams'].extend({'id': row['id'], 'title': row['name'], 'protocol': 'WireGuard',
-                                  'kind': 'wireguard_peer'} for row in candidates)
+        interfaces = db.execute("SELECT id,name FROM wg_interfaces WHERE role='outbound_peer' ORDER BY name").fetchall()
+    interface_names = {row['id']: row['name'] for row in interfaces}
+    registered = {node['upstream_ref'] for node in view['nodes'] if node['kind'] == 'wireguard_peer'}
+    view['upstreams'].extend({'id': ref, 'title': name, 'protocol': 'WireGuard', 'kind': 'wireguard_peer'}
+                              for ref, name in interface_names.items() if ref not in registered)
+    for node in view['nodes']:
+        if node['kind'] == 'wireguard_peer':
+            node['title'] = interface_names.get(node['upstream_ref'], '')
     return view
 
 
