@@ -124,6 +124,22 @@ class WireGuardContractTests(unittest.TestCase):
             self.check_error('WIREGUARD_UNSUPPORTED', path + '/apply', data={'confirm': True})
             self.assertEqual(self.get(ADMIN + '/interfaces')['interfaces'][0]['actual_state'], 'disabled')
 
+    def test_userspace_install_allows_only_the_fixed_systemd_service(self):
+        path = ADMIN + '/userspace-install'
+        self.check_error('UNAUTHORIZED', path, data={'confirm': True}, origin=False)
+        self.check_error('UNAUTHORIZED', path, data={'confirm': True, 'package': 'other'})
+        loaded = 'LoadState=loaded\nActiveState=inactive\nResult=success\n'
+        runtime = self.api.store.network.wireguard.runtime
+        with patch.object(runtime, 'capabilities', return_value={'platform': 'Linux'}), \
+                patch('router.network.wireguard.api.subprocess.run') as run:
+            run.return_value.stdout = loaded
+            self.assertEqual(self.get(path)['state'], 'idle')
+            self.assertEqual(self.get(path, data={'confirm': True})['state'], 'installing')
+            self.assertEqual(run.call_args.args[0], [
+                '/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', '--no-block',
+                'hopworld-k7-userspace-install.service',
+            ])
+
     def test_lease_binding_idempotency_and_revocation(self):
         parent = pool(self.api.store)
         self.get(ADMIN + '/interfaces', data={'network_id': parent['network_id'], 'endpoint': 'wg.example:51820'})

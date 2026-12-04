@@ -345,6 +345,51 @@
     const verify = element('li');
     const policy = published && setup.devices.get(published.device_id).policy;
     const expectedIp = policy && setup.nodes.get(policy.selection.node_id)?.measured.observed_ip;
+    if (firstPending === -1 && published) {
+      const content = element('div', null, 'v1-net-settings-content');
+      const device = setup.devices.get(published.device_id);
+      const instructions = element('ol');
+      instructions.append(
+        element('li', `在「${device.name}」刷新 WireGuard 配置。它的虚拟 IPv4 是 ${published.address}。`),
+        element('li', '重新连接 WireGuard。在同一台设备上打开公网 IP 查询页，记下其显示的 IPv4。'),
+      );
+      content.append(instructions);
+      if (expectedIp) {
+        const form = element('form', null, 'v1-net-form');
+        const observed = field('设备测得的公网 IPv4', 'observed_ip', '');
+        const input = observed.querySelector('input');
+        input.required = true;
+        input.autocomplete = 'off';
+        input.inputMode = 'decimal';
+        const check = element('button', '核对出口 IP', 'primary');
+        check.type = 'submit';
+        const actions = element('div', null, 'v1-actions');
+        actions.append(check);
+        const result = statusLine();
+        result.setAttribute('role', 'status');
+        form.append(observed, actions, result);
+        form.addEventListener('submit', event => {
+          event.preventDefault();
+          const ip = input.value.trim();
+          const octets = ip.split('.');
+          if (octets.length !== 4 || octets.some(octet => !/^(0|[1-9][0-9]{0,2})$/.test(octet) || Number(octet) > 255)) {
+            showError(result, new Error('请输入设备查询到的 IPv4 地址。'));
+          } else if (ip !== expectedIp) {
+            showError(result, new Error(`设备显示 ${ip}，与预期出口 ${expectedIp} 不一致。请确认查询是在该设备连接隧道后完成的。`));
+          } else {
+            result.classList.remove('is-error');
+            result.textContent = `核对通过。你输入的设备公网 IPv4 与预期出口 ${expectedIp} 一致。`;
+          }
+        });
+        input.addEventListener('input', () => { result.textContent = ''; });
+        content.append(element('p', `预期公网 IPv4 ${expectedIp}`), form);
+      } else {
+        content.append(element('p', '当前选中出口没有可用于核对的实测 IPv4，请先在出口 IP 池重新探测。'),
+          guideAction('probe', '前往出口节点', page));
+      }
+      guide.append(element('div', null, 'v1-panel-head'));
+      netSettingsDialog(guide, 'verify-connection', '验证设备连接', content);
+    }
     verify.append(element('strong', '从设备验证连通'), element('p', published
       ? `在设备上刷新 WireGuard 配置并重连，再用设备查询公网 IPv4。结果应与${expectedIp || '出口节点的「实测出口 IP」'}一致。`
       : '发布成功后，刷新设备的 WireGuard 配置并重连，最后比对公网 IPv4。'));
@@ -358,7 +403,14 @@
       await window.hopworldNet.show(page);
       document.getElementById(refresh.id)?.focus();
     });
-    guide.append(list, refresh);
+    if (firstPending === -1) {
+      const checks = element('details');
+      checks.append(element('summary', '查看配置检查'), list);
+      guide.append(checks);
+    } else {
+      guide.append(list);
+    }
+    guide.append(refresh);
     return guide;
   }
 
@@ -1469,9 +1521,42 @@
       [backends.wireguard_go, userspace.eligible ? '可尝试启动' : missing.join('；') || '请检查 K7 后台服务'],
     ]), element('p', '管理接入隧道、上游和设备绑定。出口验证在「出口 IP 池」中执行。', 'v1-net-note'), status);
     info.append(ipSetupLink('继续连通引导', 'net-ip'));
-    if (caps.platform === 'Linux' && (caps.management_only || (caps.published_udp_port && !userspace.eligible))) {
-      info.append(element('p', '系统服务安装版可在服务器运行以下命令安装或补齐 K7 依赖。命令会重启 Router，完成后刷新本页。', 'v1-net-note'),
-        element('code', 'sudo /var/lib/hopworld-router-runtime/current/deploy/hopworld-install-k7.sh'));
+    if (caps.platform === 'Linux' && !userspace.eligible) {
+      const installPath = admin + '/userspace-install';
+      const installation = await netCall(installPath).catch(() => ({state: 'unavailable'}));
+      const install = element('button', installation.state === 'installing' ? '查看安装进度' : '安装用户态后端', 'secondary');
+      install.type = 'button';
+      install.disabled = installation.state === 'unavailable';
+      info.querySelector('.v1-panel-head').append(install);
+      if (install.disabled) {
+        status.textContent = '当前 K7 安装尚未注册页面安装服务。初次启用或升级 K7 系统服务时会注册此权限。';
+      }
+      install.addEventListener('click', async () => {
+        install.disabled = true;
+        try {
+          let current = await netCall(installPath);
+          if (current.state !== 'installing') {
+            if (!await confirmDanger('安装用户态后端', '服务器将通过 APT 安装 wireguard-go 并检查 TUN。此操作不会重启 Router。')) return;
+            current = await netCall(installPath, {confirm: true});
+          }
+          status.classList.remove('is-error');
+          status.textContent = '正在安装 wireguard-go…';
+          for (let attempt = 0; attempt < 90 && info.isConnected; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            current = await netCall(installPath);
+            if (current.state === 'installing') continue;
+            if (current.state === 'failed') throw new Error('APT 安装失败，请检查服务器的软件源或系统安装服务日志。');
+            const latest = await netCall('/api/v1/net/wireguard/capabilities');
+            if (!latest.backends.wireguard_go.eligible) {
+              throw new Error('安装服务已结束，但用户态后端尚未就绪。请复查页面中的主机条件。');
+            }
+            await window.hopworldNet.show('net-wireguard');
+            return;
+          }
+          status.textContent = '安装仍在进行，请稍后刷新 WireGuard 页面查看结果。';
+        } catch (error) { notify(error); }
+        finally { install.disabled = false; }
+      });
     }
     const button = (label, action, disabled = false, reportError = notify) => {
       const node = element('button', label);

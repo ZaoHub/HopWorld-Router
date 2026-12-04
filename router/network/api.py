@@ -130,7 +130,7 @@ def _admin_route(network, handler, method, parts, body):
     if parts[:1] == ['wireguard']:
         _send(handler, wireguard_api.admin(network.wireguard, method, parts[1:], body,
               secure=(handler.secure_management_request() or handler.local_initialization())
-              if parts[1:] == ['upstreams', 'import'] else False),
+              if parts[1:] in (['upstreams', 'import'], ['userspace-install']) else False),
               headers={'Cache-Control': 'no-store'})
     elif parts[:1] in (['quality'], ['acceleration']):
         _quality_admin(network.quality, handler, method, parts, body)

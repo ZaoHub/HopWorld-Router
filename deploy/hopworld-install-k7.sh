@@ -12,7 +12,7 @@ router_user=$(systemctl show hopworld-router.service -p User --value)
 router_group=$(systemctl show hopworld-router.service -p Group --value)
 if [[ "$anchor" != "$(realpath "$router_root")" || ! -f "$anchor/router/network/wireguard/worker.py" ||
       ! "$router_root" =~ ^/[a-zA-Z0-9_/-]+$ || ! "$router_group" =~ ^[a-zA-Z0-9_-]+$ ||
-      -z "$router_user" || "$router_user" == root ]]; then
+      ! "$router_user" =~ ^[a-zA-Z0-9_-]+$ || "$router_user" == root ]]; then
   echo '请使用当前已安装的 HopWorld-Router 运行目录中的 K7 安装脚本' >&2
   exit 1
 fi
@@ -131,6 +131,23 @@ Environment=HOPWORLD_WG_WORKER_SOCKET=/run/hopworld-k7/control.sock
 Environment=HOPWORLD_QUALITY_HTTPS_URL=https://api.country.is/
 Environment=HOPWORLD_QUALITY_HTTPS_IP=$echo_ip
 EOF
+
+cat >/etc/systemd/system/hopworld-k7-userspace-install.service <<'EOF'
+[Unit]
+Description=Install the HopWorld K7 WireGuard userspace backend
+
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStartPre=-/usr/sbin/modprobe tun
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=30 install -y --no-install-recommends wireguard-go
+TimeoutStartSec=180
+EOF
+sudo_rule=$(mktemp)
+printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block hopworld-k7-userspace-install.service\n' "$router_user" > "$sudo_rule"
+/usr/sbin/visudo -cf "$sudo_rule"
+install -m 0440 "$sudo_rule" /etc/sudoers.d/hopworld-k7-userspace-install
+rm -f "$sudo_rule"
 
 systemctl daemon-reload
 systemctl enable --now hopworld-k7.service
