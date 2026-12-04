@@ -1194,6 +1194,17 @@ div.v1-settings-fields { display: grid; grid-template-columns: minmax(100px,34%)
 .v1-net-settings-dialog .v1-net-status:empty, #v1-net-ip > .card > .v1-net-status:empty { display: none; }
 .v1-net-readiness { display: grid; gap: 8px; margin: 0; padding-inline-start: 22px; color: var(--v1-muted); }
 .v1-net-readiness a, .v1-net-settings-content a { color: var(--v1-blue); text-decoration: underline; }
+.v1-net-guide summary { cursor: pointer; font-weight: 700; }
+.v1-net-guide-steps { display: grid; gap: 8px; padding-inline-start: 26px; }
+.v1-net-guide-steps > li { padding: 7px 10px; border-radius: 8px; overflow-wrap: anywhere; }
+.v1-net-guide-steps > li[aria-current="step"] { outline: 1px solid var(--v1-accent, #75bfff); }
+.v1-net-guide-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+summary.v1-net-guide-heading::after { content: "+"; }
+details[open] > summary.v1-net-guide-heading::after { content: "−"; }
+.v1-net-guide-heading strong { flex: 1; }
+.v1-net-guide-heading span { color: var(--v1-muted); font-size: 12px; }
+.v1-net-guide-steps a { display: inline-flex; align-items: center; min-height: 44px; color: var(--v1-blue); text-decoration: underline; }
+.v1-net-guide button { min-height: 44px; }
 
 
 /* Component catalog and detail tabs */
