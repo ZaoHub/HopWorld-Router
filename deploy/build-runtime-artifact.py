@@ -20,6 +20,7 @@ INCLUDE_FILES = (
     'deploy/hopworld-acme-dns-hook.sh',
     'deploy/hopworld-sync-management-cert.sh',
     'deploy/hopworld-certbot-renew-hook.sh',
+    'deploy/hopworld-install-certbot-renew-hook.sh',
     'deploy/hopworld-install-runtime.sh',
     'deploy/hopworld-router-check.sh',
     'deploy/hopworld-tuic-traffic',

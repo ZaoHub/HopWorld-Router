@@ -1986,7 +1986,8 @@
         ? (management.expiry_alert === 'critical' ? '严重告警 · 48 小时内到期' : management.error ? '有效 · 续签异常' : '有效')
         : Number.isFinite(management.days_left) ? '已到期' : '未同步';
       const tone = expiring ? 'stopped' : managementValid ? 'running' : '';
-      const lease = Number.isFinite(management.days_left) ? `${management.days_left} 天` : dash;
+      const lease = !Number.isFinite(management.days_left) ? dash
+        : managementValid ? management.days_left.toFixed(1) + ' 天' : '已到期';
       const services = servicesFor(management.host);
       items.push({
         kind: 'management', id: 'management:' + management.host, label: management.host,
@@ -2056,7 +2057,7 @@
       ['已绑定域名', metricValues[1], 'circle-dot'],
       ['有效证书', metricValues[2], 'shield', 'cyan'],
       ['即将到期', metricValues[3], 'triangle-alert', 'violet'],
-      ['自动续签', metricValues[4], 'refresh-cw', 'violet'],
+      ['Router 自动续签', metricValues[4], 'refresh-cw', 'violet'],
       ['DNS 解析', metricValues[5], 'blocks'],
     ]);
     byId('v1-cert-metrics').querySelectorAll('.v1-metric').forEach((card, index) => {
@@ -2066,7 +2067,7 @@
       card.tabIndex = 0;
       card.setAttribute('role', 'button');
       card.setAttribute('aria-pressed', String(key === certificateFilter));
-      card.setAttribute('aria-label', `${['全部证书', '已绑定域名', '有效证书', '即将到期', '自动续签', 'DNS 解析'][index]} ${metricValues[index] ?? dash}，筛选列表`);
+      card.setAttribute('aria-label', `${['全部证书', '已绑定域名', '有效证书', '即将到期', 'Router 自动续签', 'DNS 解析'][index]} ${metricValues[index] ?? dash}，筛选列表`);
     });
     const domain = inspected?.kind === 'domain' ? inspected.label : '';
     const hasDomain = !!domain;
@@ -2092,8 +2093,8 @@
         ['固定域名自动 DNS', local.ddns_enabled ? '已开启' : '未开启']]);
       const diagnostic = byId('v1-cert-diagnostic');
       diagnostic.textContent = certificateBusy || inspected.error
-        || (inspected.kind === 'management' ? '公网管理 IP 证书的续签日志由系统 Certbot 记录。' : '暂无操作日志');
-      diagnostic.hidden = !certificateBusy && !inspected.error;
+        || (inspected.kind === 'management' ? '公网管理 IP 证书的手动续签、自动续签设置和日志由服务器 Certbot 管理。' : '暂无操作日志');
+      diagnostic.hidden = !certificateBusy && !inspected.error && inspected.kind !== 'management';
       byId('v1-cert-history').replaceChildren();
     } else {
       certificateDomain = hasDomain ? domain : '';
@@ -2134,7 +2135,7 @@
       const history = matched ? acme.history || [] : [];
       const diagnostic = byId('v1-cert-diagnostic');
       diagnostic.textContent = certificateBusy || (matched && acme.error) || (!history.length && dns?.detail) ||
-        (hasDomain ? '暂无操作日志' : management?.host ? '公网管理 IP 证书的续签日志由系统 Certbot 记录。' : '请先配置公网域名。');
+        (hasDomain ? '暂无操作日志' : management?.host ? '公网管理 IP 证书的手动续签、自动续签设置和日志由服务器 Certbot 管理。' : '请先配置公网域名。');
       diagnostic.hidden = !certificateBusy && !(matched && acme.error) && !!history.length;
       byId('v1-cert-history').replaceChildren(...history.map(entry => {
         const item = element('li');
