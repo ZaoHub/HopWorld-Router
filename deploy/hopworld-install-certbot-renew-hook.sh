@@ -19,4 +19,7 @@ grep -q '^HOPWORLD_DATA=' "$ENV_FILE" \
   || echo 'HOPWORLD_DATA=/var/lib/hopworld-router' >>"$ENV_FILE"
 
 echo "OK: deploy-hook=$HOOK_DST"
-echo "测试: certbot renew --dry-run"
+if [[ ${1:-} == --sync ]]; then
+    HOPWORLD_CERTBOT_HOOK="$HOOK_DST" bash "$ROOT/deploy/hopworld-sync-management-cert.sh"
+fi
+echo "测试: certbot renew --dry-run --run-deploy-hooks"
