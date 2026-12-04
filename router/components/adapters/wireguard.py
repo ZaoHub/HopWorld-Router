@@ -26,12 +26,13 @@ class WireGuardAdapter:
         caps = self.probe_host(None)
         enabled = [item['actual_state'] for item in self.service.interfaces()['interfaces']
                    if item['desired_state'] == 'running']
-        installed = caps['tools']['wg'] and caps['tools']['ip']
+        tools = caps['tools']
+        installed = tools.get('wg') and tools.get('ip')
         version = None
-        if caps['tools']['wg']:
+        if tools.get('wg'):
             try:
-                version = self.service.runtime.call('wg', '--version').stdout.decode().splitlines()[0]
-            except (NetError, IndexError):
+                version = self.service.runtime.version()
+            except NetError:
                 pass
         state = ('unknown' if caps['management_only'] else
                  ('degraded' if any(item != 'running' for item in enabled) else 'running' if enabled else 'stopped'))

@@ -125,6 +125,10 @@ class Runtime:
             raise NetError('WIREGUARD_UNSUPPORTED', 'WireGuard age identity is unavailable', 409)
         return json.loads(self.call('age', '-d', '-i', identity, input=blob).stdout)
 
+    def version(self):
+        lines = self.call('wg', '--version').stdout.decode(errors='replace').splitlines()
+        return lines[0] if lines else None
+
     def public_key(self, private):
         return self.call('wg', 'pubkey', input=private.encode()).stdout.decode().strip()
 

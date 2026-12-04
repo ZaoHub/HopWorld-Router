@@ -14,7 +14,7 @@ from router.network.wireguard.runtime import Runtime
 
 MAX_MESSAGE = 2 * 1024 * 1024
 OPERATIONS = {
-    'capabilities', 'public_key', 'encrypt', 'generate', '_owned', 'status',
+    'capabilities', 'version', 'public_key', 'encrypt', 'generate', '_owned', 'status',
     'start', 'stop', 'sync', 'reconfigure', 'reconcile_rules', 'probe',
 }
 LOGGER = logging.getLogger(__name__)

@@ -7,6 +7,8 @@ from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import sqlite3
+import socketserver
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import threading
 import time
@@ -19,6 +21,8 @@ from urllib.request import Request, urlopen
 from router.components.registry import load_catalog, validate
 from router.components.service import Components
 from router.core_install import _asset
+from router.network.wireguard.runtime import Runtime
+from router.network.wireguard.worker import Handler, RemoteRuntime
 from router.server import Store, make_handler
 
 API = '/api/v1/components'
@@ -90,6 +94,32 @@ class ComponentTests(unittest.TestCase):
         with again.connect() as db:
             self.assertEqual(db.execute("SELECT revision FROM schema_migrations WHERE feature='HW-COMP-1'").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'component_%'").fetchone()[0], 7)
+
+    def test_catalog_keeps_all_entries_with_a_managed_or_unavailable_k7_worker(self):
+        with TemporaryDirectory(dir='/tmp') as directory:
+            address = str(Path(directory) / 'control.sock')
+            self.store.network.wireguard.runtime = RemoteRuntime(address)
+            worker = Runtime()
+            worker.capabilities = lambda: {'tools': {'wg': True, 'ip': True}, 'management_only': False,
+                                           'reason': 'fixture worker'}
+            worker.call = lambda *args: CompletedProcess(args, 0, b'wireguard-tools vfixture\n')
+            with socketserver.UnixStreamServer(address, Handler) as server:
+                server.runtime = worker
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    result = self.store.components.list({})
+                    self.assertEqual(result['total'], 14)
+                    self.assertEqual(result['items'][6]['runtime']['installed_version'], 'wireguard-tools vfixture')
+                    self.assertEqual(self.store.components.read('K7', '', {})['runtime']['service_state'], 'stopped')
+                finally:
+                    server.shutdown()
+                    thread.join()
+            result = self.store.components.list({})
+            self.assertEqual(result['total'], 14)
+            k7 = result['items'][6]['runtime']
+            self.assertIsNone(k7['installed_version'])
+            self.assertEqual(k7['service_state'], 'unknown')
 
     def test_http_auth_filters_and_status(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.store, 'fixture-component-password'))
